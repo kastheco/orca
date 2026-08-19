@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   ChevronLeft,
   ChevronRight,
@@ -8,6 +8,7 @@ import {
   SquareArrowOutUpRight,
   X
 } from 'lucide-react'
+import type { DashboardCard } from '../../../../shared/dashboard-snapshot'
 import type { WorkspaceKey } from '../../../../shared/folder-workspace-types'
 import { worktreeWorkspaceKey } from '../../../../shared/workspace-scope'
 import { AgentStateDot, agentStateLabel } from '@/components/AgentStateDot'
@@ -21,6 +22,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
+import { requestBackgroundTerminalWorktreeMount } from '@/components/terminal/background-terminal-worktree-mount'
 import { activateAndRevealWorkspace } from '@/lib/worktree-activation'
 import { useAppStore } from '@/store'
 import { deriveLaneDashboardDescendants } from './lane-dashboard-model'
@@ -70,6 +72,45 @@ export function LaneDashboard({
   ).filter((key) => childByKey.has(key))
   const hidden = descendants.filter((child) => !visibleKeys.includes(child.workspaceKey))
   const persist = (keys: WorkspaceKey[]): void => setOrder(parentWorkspaceKey, keys)
+  const attachableCardsByLaneKey = useMemo(() => {
+    const byLaneKey = new Map<WorkspaceKey, DashboardCard[]>()
+    for (const card of snapshot.cards) {
+      if (!card.ptyId || !card.terminalView) {
+        continue
+      }
+      const laneKey = (
+        card.workspaceKind === 'folder' ? card.worktreeId : worktreeWorkspaceKey(card.worktreeId)
+      ) as WorkspaceKey
+      const cards = byLaneKey.get(laneKey)
+      if (cards) {
+        cards.push(card)
+      } else {
+        byLaneKey.set(laneKey, [card])
+      }
+    }
+    return byLaneKey
+  }, [snapshot.cards])
+  const selectedCardIndex = (key: WorkspaceKey): number =>
+    Math.min(
+      cardIndexByChild[key] ?? 0,
+      Math.max(0, (attachableCardsByLaneKey.get(key)?.length ?? 0) - 1)
+    )
+  // Why: main can only issue a view reference for a pane the renderer publishes
+  // as a live leaf, and a lane the user never opened this session has no mounted
+  // pane — the preview would sit on "this agent's pane has closed" forever.
+  const mountKey = visibleKeys
+    .map((key) => {
+      const card = attachableCardsByLaneKey.get(key)?.[selectedCardIndex(key)]
+      return card ? `${card.worktreeId}\u0000${card.tabId}` : ''
+    })
+    .filter(Boolean)
+    .join('|')
+  useEffect(() => {
+    for (const target of mountKey ? mountKey.split('|') : []) {
+      const [worktreeId, tabId] = target.split('\u0000')
+      requestBackgroundTerminalWorktreeMount({ worktreeId, tabIds: [tabId] })
+    }
+  }, [mountKey])
 
   if (!lineage.ok) {
     return (
@@ -159,15 +200,8 @@ export function LaneDashboard({
       >
         {visibleKeys.map((key, index) => {
           const child = childByKey.get(key)!
-          const cards = snapshot.cards.filter(
-            (card) =>
-              (card.workspaceKind === 'folder'
-                ? card.worktreeId
-                : worktreeWorkspaceKey(card.worktreeId)) === key &&
-              card.ptyId &&
-              card.terminalView
-          )
-          const selectedIndex = Math.min(cardIndexByChild[key] ?? 0, Math.max(0, cards.length - 1))
+          const cards = attachableCardsByLaneKey.get(key) ?? []
+          const selectedIndex = selectedCardIndex(key)
           const card = cards[selectedIndex]
           return (
             <article

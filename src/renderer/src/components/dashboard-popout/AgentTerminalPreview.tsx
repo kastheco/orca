@@ -38,6 +38,8 @@ const PREVIEW_SCROLLBACK_BUFFER_ROWS = 1000
 const FALLBACK_COLS = 80
 const FALLBACK_ROWS = 24
 const RESYNC_RETRY_DELAY_MS = 150
+const ATTACH_RETRY_MIN_DELAY_MS = 400
+const ATTACH_RETRY_MAX_DELAY_MS = 5_000
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
@@ -132,6 +134,23 @@ export function AgentTerminalPreview({
     let refreshInFlight = false
     let refreshAgain = false
     let retryTimer: ReturnType<typeof setTimeout> | null = null
+    // Why: an attach-only preview can name a pane whose renderer surface is not
+    // mounted yet (a lane the user never opened this session), and main can only
+    // resolve a view reference once that pane publishes its leaf. Keep retrying
+    // so the lane recovers on its own instead of latching "pane has closed".
+    let attachRetryTimer: ReturnType<typeof setTimeout> | null = null
+    let attachRetryDelay = ATTACH_RETRY_MIN_DELAY_MS
+    const scheduleAttachRetry = (): void => {
+      if (disposed || attachRetryTimer || !terminalViewRef.current) {
+        return
+      }
+      const delay = attachRetryDelay
+      attachRetryDelay = Math.min(ATTACH_RETRY_MAX_DELAY_MS, attachRetryDelay * 2)
+      attachRetryTimer = setTimeout(() => {
+        attachRetryTimer = null
+        void setup()
+      }, delay)
+    }
     const pendingLivePayloads: Extract<TerminalPreviewDataPayload, { type: 'data' }>[] = []
 
     const fitToBox = (): void => {
@@ -392,12 +411,35 @@ export function AgentTerminalPreview({
       }
     }
 
+    const installDataListener = (): void => {
+      if (offData) {
+        return
+      }
+      offData = window.api.terminalPreview.onData((payload) => {
+        if (
+          payload.ptyId !== ptyId ||
+          (requiresViewReference && (!viewRef || payload.viewId !== viewRef.terminalHandle)) ||
+          (!requiresViewReference && payload.viewId) ||
+          (leaseId ? payload.leaseId !== leaseId : Boolean(payload.leaseId))
+        ) {
+          return
+        }
+        if (payload.type === 'resync') {
+          void setup(true)
+          return
+        }
+        writeLive(payload)
+      })
+    }
+
     const setup = async (replaceExisting = false): Promise<void> => {
       if (refreshInFlight) {
         refreshAgain = true
         return
       }
       refreshInFlight = true
+      // Why: a failed attach tears the live listener down; a retry must own one again.
+      installDataListener()
       const connection = await window.api.terminalPreview.connect(ptyId, {
         scrollbackRows: PREVIEW_SCROLLBACK_ROWS,
         lease: true,
@@ -430,6 +472,9 @@ export function AgentTerminalPreview({
             ? window.api.terminalPreview.unsubscribe(ptyId, viewRef, leaseId)
             : window.api.terminalPreview.unsubscribe(ptyId)
         void unsubscribeRequest
+        viewRef = undefined
+        leaseId = undefined
+        scheduleAttachRetry()
         return
       }
       const previousViewRef = viewRef
@@ -442,9 +487,12 @@ export function AgentTerminalPreview({
       if (terminalViewRef.current && !viewRef) {
         refreshInFlight = false
         setPtyGone(true)
+        scheduleAttachRetry()
         return
       }
       refreshInFlight = false
+      attachRetryDelay = ATTACH_RETRY_MIN_DELAY_MS
+      setPtyGone(false)
       if (!connection.resyncRequired && retryTimer) {
         clearTimeout(retryTimer)
         retryTimer = null
@@ -458,28 +506,16 @@ export function AgentTerminalPreview({
       pasteClipboardText
     })
 
-    offData = window.api.terminalPreview.onData((payload) => {
-      if (
-        payload.ptyId !== ptyId ||
-        (requiresViewReference && (!viewRef || payload.viewId !== viewRef.terminalHandle)) ||
-        (!requiresViewReference && payload.viewId) ||
-        (leaseId ? payload.leaseId !== leaseId : Boolean(payload.leaseId))
-      ) {
-        return
-      }
-      if (payload.type === 'resync') {
-        void setup(true)
-        return
-      }
-      writeLive(payload)
-    })
-
+    installDataListener()
     void setup()
 
     return () => {
       disposed = true
       if (retryTimer) {
         clearTimeout(retryTimer)
+      }
+      if (attachRetryTimer) {
+        clearTimeout(attachRetryTimer)
       }
       gridClaim.dispose()
       container.removeEventListener('focusin', activateViewport)

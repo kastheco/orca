@@ -8,6 +8,7 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 
 const mocks = vi.hoisted(() => ({
   activate: vi.fn(),
+  requestMount: vi.fn(),
   setOrder: vi.fn(),
   state: {} as Record<string, unknown>,
   snapshot: { generatedAt: 1, cards: [] } as DashboardSnapshot
@@ -17,6 +18,9 @@ vi.mock('@/store', () => ({
   useAppStore: (selector: (state: typeof mocks.state) => unknown) => selector(mocks.state)
 }))
 vi.mock('@/lib/worktree-activation', () => ({ activateAndRevealWorkspace: mocks.activate }))
+vi.mock('@/components/terminal/background-terminal-worktree-mount', () => ({
+  requestBackgroundTerminalWorktreeMount: mocks.requestMount
+}))
 vi.mock('@/components/dashboard/useLiveDashboardSnapshot', () => ({
   useLiveDashboardSnapshot: () => mocks.snapshot
 }))
@@ -123,6 +127,19 @@ describe('LaneDashboard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove first from dashboard' }))
     expect(mocks.setOrder).toHaveBeenCalledWith(worktreeWorkspaceKey(parent.id), [
       worktreeWorkspaceKey('second')
+    ])
+  })
+
+  it('background-mounts each lane pane so main can resolve its view reference', () => {
+    render(
+      <TooltipProvider>
+        <LaneDashboard parentWorkspaceKey={worktreeWorkspaceKey(parent.id)} onClose={() => {}} />
+      </TooltipProvider>
+    )
+
+    expect(mocks.requestMount.mock.calls.map(([detail]) => detail)).toEqual([
+      { worktreeId: 'first', tabIds: ['tab-0'] },
+      { worktreeId: 'second', tabIds: ['tab-1'] }
     ])
   })
 

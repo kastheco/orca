@@ -960,6 +960,74 @@ describe('AgentTerminalPreview', () => {
     )
   })
 
+  it('retries an attach whose view reference is not resolvable yet', async () => {
+    vi.useFakeTimers()
+    const terminalView = {
+      ptyId: 'pty-1',
+      paneKey: 'tab:leaf',
+      worktreeId: 'wt-1',
+      executionHostId: 'local' as const
+    }
+    // Main refuses the view reference while the lane's pane is still unmounted.
+    connect
+      .mockResolvedValueOnce({ snapshot: null, replay: [] })
+      .mockResolvedValueOnce({ snapshot: null, replay: [] })
+      .mockResolvedValue({
+        snapshot: { data: 'attached', cols: 80, rows: 24, seq: 1 },
+        replay: [],
+        viewRef: { ...terminalView, terminalHandle: 'current' },
+        leaseId: 'current-lease'
+      })
+    const view = render(<AgentTerminalPreview ptyId="pty-1" terminalView={terminalView} passive />)
+    await vi.waitFor(() => expect(view.getByText(/No live terminal/)).toBeInTheDocument())
+    expect(connect).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(400)
+    expect(connect).toHaveBeenCalledTimes(2)
+    // Backoff doubles, so the third attempt waits longer than the second.
+    await vi.advanceTimersByTimeAsync(400)
+    expect(connect).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(400)
+    expect(connect).toHaveBeenCalledTimes(3)
+
+    await vi.waitFor(() => expect(terminalHarness.instances).toHaveLength(1))
+    expect(view.queryByText(/No live terminal/)).not.toBeInTheDocument()
+    const terminal = terminalHarness.instances[0]!
+    act(() =>
+      emitData?.({
+        type: 'data',
+        ptyId: 'pty-1',
+        viewId: 'current',
+        leaseId: 'current-lease',
+        data: 'live',
+        bytes: 4
+      })
+    )
+    expect(terminal.write).toHaveBeenCalledWith('live', expect.any(Function))
+  })
+
+  it('stops retrying an attach after unmount', async () => {
+    vi.useFakeTimers()
+    connect.mockResolvedValue({ snapshot: null, replay: [] })
+    const view = render(
+      <AgentTerminalPreview
+        ptyId="pty-1"
+        terminalView={{
+          ptyId: 'pty-1',
+          paneKey: 'tab:leaf',
+          worktreeId: 'wt-1',
+          executionHostId: 'local'
+        }}
+        passive
+      />
+    )
+    await vi.waitFor(() => expect(connect).toHaveBeenCalledTimes(1))
+
+    view.unmount()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(connect).toHaveBeenCalledTimes(1)
+  })
+
   it('delays repeated capture after an overflow and cancels the retry on unmount', async () => {
     vi.useFakeTimers()
     connect.mockResolvedValue({
