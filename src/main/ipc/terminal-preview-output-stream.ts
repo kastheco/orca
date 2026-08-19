@@ -253,6 +253,9 @@ export class TerminalPreviewOutputStream {
       this.pendingBatches = []
       this.pendingBatchBytes = 0
       this.resyncPending = true
+      // Without this the resync only leaves once another ack arrives — and a
+      // renderer that stopped acking is exactly how we got here.
+      this.maybeDrain()
     }
   }
 

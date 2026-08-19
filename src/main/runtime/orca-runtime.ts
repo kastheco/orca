@@ -12630,7 +12630,15 @@ export class OrcaRuntimeService {
     return { ...candidate, terminalHandle: this.issuePtyHandle(pty) }
   }
 
-  isTerminalPreviewViewReferenceCurrent(reference: {
+  /**
+   * Post-connect liveness for an attached preview: the reference still names
+   * this pty's current incarnation on the same pane. Deliberately looser than
+   * hasExactTerminalSurfaceIdentity, which also demands a ready graph and a
+   * single leaf — both flicker during an ordinary window-graph reload or split,
+   * and a preview that fails that check mid-stream goes stale forever. The
+   * handle is still the incarnation fence, so a rebound pty fails here.
+   */
+  isTerminalPreviewViewReferenceAttached(reference: {
     ptyId: string
     paneKey: string
     worktreeId: string
@@ -12638,22 +12646,15 @@ export class OrcaRuntimeService {
     terminalHandle: string
   }): boolean {
     const parsed = parsePaneKey(reference.paneKey)
-    if (!parsed) {
-      return false
-    }
     const pty = this.ptysById.get(reference.ptyId)
-    if (!pty?.incarnationId) {
+    if (!parsed || !pty?.connected || !pty.incarnationId) {
       return false
     }
     return (
-      this.hasExactTerminalSurfaceIdentity({
-        worktreeId: reference.worktreeId,
-        tabId: parsed.tabId,
-        leafId: parsed.leafId,
-        ptyId: reference.ptyId,
-        terminalHandle: reference.terminalHandle,
-        incarnationId: pty.incarnationId
-      }) &&
+      pty.tabId === parsed.tabId &&
+      pty.paneKey === reference.paneKey &&
+      runtimeWorktreeIdsEqual(pty.worktreeId, reference.worktreeId) &&
+      this.handleByPtyId.get(reference.ptyId) === reference.terminalHandle &&
       this.getPtyExecutionHostMetadata(reference.ptyId).executionHostId ===
         reference.executionHostId
     )

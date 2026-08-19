@@ -44,6 +44,9 @@ const ATTACH_RETRY_MAX_DELAY_MS = 5_000
 // lane card claims 80 anyway and scales the frame down rather than making the
 // agent reflow into something unreadable.
 const LANE_MIN_CLAIM_COLS = 80
+// Upscaling a DOM-rendered terminal past ~1.6x turns crisp glyphs into mush.
+const MAX_PREVIEW_SCALE = 1.6
+const MIN_PREVIEW_SCALE = 0.2
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
@@ -162,8 +165,13 @@ export function AgentTerminalPreview({
       if (!screen || !box || !terminal) {
         return
       }
-      const scale = Math.min(1, box.clientWidth / Math.max(1, screen.offsetWidth))
-      container.style.transform = scale < 1 ? `scale(${scale})` : ''
+      // Fill the box in both directions. Scaling down when the claimed grid is
+      // wider than the card was always here; scaling UP matters when the claim
+      // was refused and the pane's grid is narrower than the card, which
+      // otherwise leaves the lane sitting in dead space.
+      const widthScale = box.clientWidth / Math.max(1, screen.offsetWidth)
+      const scale = clamp(widthScale, MIN_PREVIEW_SCALE, MAX_PREVIEW_SCALE)
+      container.style.transform = scale === 1 ? '' : `scale(${scale})`
       // Anchor whichever end keeps the CURSOR row in view when the terminal is
       // taller than the box: a fresh shell prompts at the TOP of its screen
       // (blind bottom-anchoring clipped it away), while a busy TUI keeps its

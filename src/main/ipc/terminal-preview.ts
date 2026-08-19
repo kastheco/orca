@@ -57,11 +57,15 @@ export function registerTerminalPreviewHandlers(runtime: OrcaRuntimeService): vo
     viewRef?: TerminalPreviewViewReference,
     leaseId?: string
   ): string => leaseId ?? subscriptionKey(ptyId, viewRef)
+  // Why the attached check and not exact surface identity: a window-graph
+  // reload or a transient second leaf fails the exact one for a beat. Gating
+  // live traffic on it froze the lane permanently — input dropped, acks refused
+  // (so backpressure never released), stream disposed with nobody told.
   const currentView = (viewRef: unknown): viewRef is TerminalPreviewViewReference =>
     Boolean(
       viewRef &&
       typeof viewRef === 'object' &&
-      runtime.isTerminalPreviewViewReferenceCurrent(viewRef as TerminalPreviewViewReference)
+      runtime.isTerminalPreviewViewReferenceAttached(viewRef as TerminalPreviewViewReference)
     )
   const currentViewForPty = (
     ptyId: string,
@@ -186,10 +190,14 @@ export function registerTerminalPreviewHandlers(runtime: OrcaRuntimeService): vo
         removeSubscription
       )
       const viewIsCurrent = (): boolean =>
-        !viewRef || runtime.isTerminalPreviewViewReferenceCurrent(viewRef)
+        !viewRef || runtime.isTerminalPreviewViewReferenceAttached(viewRef)
+      // Why resync instead of dispose: disposing is invisible to the renderer,
+      // so the preview keeps painting a frozen frame forever. A resync makes it
+      // reconnect, where the reference is re-resolved (and fails loudly if the
+      // pane really is gone).
       const unsubscribeData = runtime.subscribeToTerminalData(ptyId, (data, meta) => {
         if (!viewIsCurrent()) {
-          subscription.dispose()
+          subscription.requestResync()
           return
         }
         subscription.append(data, meta)
@@ -200,7 +208,7 @@ export function registerTerminalPreviewHandlers(runtime: OrcaRuntimeService): vo
       // renderer reconnects and repaints from a snapshot at the new grid.
       const unsubscribeResize = runtime.subscribeToTerminalResize(ptyId, (event) => {
         if (!viewIsCurrent()) {
-          subscription.dispose()
+          subscription.requestResync()
           return
         }
         if (previewSize?.cols === event.cols && previewSize.rows === event.rows) {

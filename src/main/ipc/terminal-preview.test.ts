@@ -61,7 +61,7 @@ function makeRuntime() {
       ...candidate,
       terminalHandle: 'term-current'
     })),
-    isTerminalPreviewViewReferenceCurrent: vi.fn(() => true),
+    isTerminalPreviewViewReferenceAttached: vi.fn(() => true),
     writeTerminalPreviewInput: vi.fn(async () => true),
     updateRemoteDesktopViewer: vi.fn(async () => true),
     unregisterRemoteDesktopViewer: vi.fn(async () => true),
@@ -596,7 +596,7 @@ describe('registerTerminalPreviewHandlers', () => {
     })) as { viewRef: typeof view & { terminalHandle: string }; leaseId: string }
 
     expect(connection.viewRef).toEqual({ ...view, terminalHandle: 'term-current' })
-    runtime.isTerminalPreviewViewReferenceCurrent.mockReturnValue(false)
+    runtime.isTerminalPreviewViewReferenceAttached.mockReturnValue(false)
     await expect(
       handlers.get('terminalPreview:input')!(eventFor(sender), {
         ptyId: 'p1',
@@ -607,7 +607,7 @@ describe('registerTerminalPreviewHandlers', () => {
     expect(runtime.writeTerminalPreviewInput).not.toHaveBeenCalled()
   })
 
-  it('stops a handle-bound stream when its terminal incarnation is replaced', async () => {
+  it('resyncs a handle-bound stream when its terminal incarnation is replaced', async () => {
     vi.useFakeTimers()
     const runtime = makeRuntime()
     registerTerminalPreviewHandlers(runtime as never)
@@ -620,13 +620,51 @@ describe('registerTerminalPreviewHandlers', () => {
     }
     await handlers.get('terminalPreview:connect')!(eventFor(sender), { ptyId: 'p1', view })
 
-    runtime.isTerminalPreviewViewReferenceCurrent.mockReturnValue(false)
+    runtime.isTerminalPreviewViewReferenceAttached.mockReturnValue(false)
     runtime.listeners[0]!('new incarnation output')
     await vi.advanceTimersByTimeAsync(5)
 
-    expect(sender.send).not.toHaveBeenCalled()
-    expect(runtime.unsubscribe).toHaveBeenCalledOnce()
-    expect(runtime.releaseRawView).toHaveBeenCalledOnce()
+    // The bytes are dropped, but the renderer is told to reconnect instead of
+    // being left painting a frozen frame — connect re-resolves the reference.
+    expect(sender.send).toHaveBeenCalledOnce()
+    expect(sender.send.mock.calls[0]![1]).toMatchObject({ type: 'resync', ptyId: 'p1' })
+    expect(runtime.unsubscribe).not.toHaveBeenCalled()
+  })
+
+  it('keeps streaming across a graph reload that only the exact-identity check would fail', async () => {
+    vi.useFakeTimers()
+    const runtime = makeRuntime()
+    registerTerminalPreviewHandlers(runtime as never)
+    const sender = makeSender()
+    const view = {
+      ptyId: 'p1',
+      paneKey: 'tab:leaf',
+      worktreeId: 'wt-1',
+      executionHostId: 'local'
+    }
+    const connection = (await handlers.get('terminalPreview:connect')!(eventFor(sender), {
+      ptyId: 'p1',
+      view
+    })) as { viewRef: typeof view & { terminalHandle: string } }
+
+    runtime.listeners[0]!('still live')
+    await vi.advanceTimersByTimeAsync(5)
+    expect(sender.send.mock.calls[0]![1]).toMatchObject({ type: 'data', data: 'still live' })
+
+    // An ack must land while the pane is merely attached; refusing it strands
+    // the stream's in-flight budget and the lane never advances again.
+    handlers.get('terminalPreview:ack')!(eventFor(sender), {
+      ptyId: 'p1',
+      viewRef: connection.viewRef,
+      bytes: 10
+    })
+    await expect(
+      handlers.get('terminalPreview:input')!(eventFor(sender), {
+        ptyId: 'p1',
+        viewRef: connection.viewRef,
+        data: 'x'
+      })
+    ).resolves.toBe(true)
   })
 
   it('rejects a snapshot captured after the resolved view was replaced', async () => {
@@ -654,7 +692,7 @@ describe('registerTerminalPreviewHandlers', () => {
       }
     }) as Promise<unknown>
 
-    runtime.isTerminalPreviewViewReferenceCurrent.mockReturnValue(false)
+    runtime.isTerminalPreviewViewReferenceAttached.mockReturnValue(false)
     resolveSnapshot({ data: 'replacement screen', cols: 80, rows: 20, seq: 6 })
 
     await expect(result).resolves.toEqual({ snapshot: null, replay: [] })
@@ -732,7 +770,7 @@ describe('registerTerminalPreviewHandlers', () => {
       cols: 120,
       rows: 40
     })
-    runtime.isTerminalPreviewViewReferenceCurrent.mockReturnValue(false)
+    runtime.isTerminalPreviewViewReferenceAttached.mockReturnValue(false)
 
     handlers.get('terminalPreview:unsubscribe')!(eventFor(sender), {
       ptyId: 'p1',

@@ -106,6 +106,34 @@ describe('createPreviewGridClaim', () => {
     claim.dispose()
   })
 
+  it('re-asks a bounded number of times when the claim is refused', async () => {
+    vi.useFakeTimers()
+    const fit = vi.fn(async () => null)
+    Object.assign(window, { api: { terminalPreview: { fit } } })
+    const box = document.createElement('div')
+    const container = document.createElement('div')
+    const screen = document.createElement('div')
+    screen.className = 'xterm-screen'
+    box.appendChild(container)
+    container.appendChild(screen)
+    dimension(box, 'clientWidth', 900)
+    dimension(box, 'clientHeight', 480)
+    dimension(screen, 'offsetWidth', 800)
+    dimension(screen, 'offsetHeight', 384)
+    const claim = createPreviewGridClaim({
+      ptyId: 'pty-1',
+      container,
+      getTerminal: () => ({ cols: 80, rows: 24 }) as never
+    })
+
+    claim.schedule()
+    await vi.advanceTimersByTimeAsync(2_000)
+    // A refusal used to latch forever and leave the lane at the pane's grid.
+    expect(fit).toHaveBeenCalledTimes(3)
+    expect(vi.getTimerCount()).toBe(0)
+    claim.dispose()
+  })
+
   it('coalesces a continuous resize burst into one settled fit request', async () => {
     vi.useFakeTimers()
     const fit = vi.fn(async (_ptyId: string, cols: number, rows: number) => ({ cols, rows }))

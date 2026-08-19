@@ -8,6 +8,7 @@ const FIT_MIN_COLS = 20
 const FIT_MAX_COLS = 240
 const FIT_MIN_ROWS = 8
 const FIT_MAX_ROWS = 120
+const MAX_REFUSED_CLAIM_RETRIES = 3
 
 function clampGridAxis(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
@@ -33,6 +34,8 @@ export function createPreviewGridClaim(args: {
   minCols?: number
 }): { schedule: () => void; dispose: () => void } {
   let lastRequestedFit: string | null = null
+  let refusedFit: string | null = null
+  let refusedAttempts = 0
   let timer: ReturnType<typeof setTimeout> | null = null
   let disposed = false
 
@@ -74,7 +77,29 @@ export function createPreviewGridClaim(args: {
       viewRef || leaseId
         ? window.api.terminalPreview.fit(args.ptyId, cols, rows, viewRef, leaseId)
         : window.api.terminalPreview.fit(args.ptyId, cols, rows)
-    void requestFit.catch(() => undefined)
+    void requestFit
+      .then((applied) => {
+        if (disposed || lastRequestedFit !== fitKey) {
+          return
+        }
+        if (applied) {
+          refusedFit = null
+          refusedAttempts = 0
+          return
+        }
+        // A refusal used to latch forever, leaving the lane stuck at whatever
+        // grid the pane happened to own. Re-ask a bounded number of times —
+        // enough to outlast a pane still settling, short of a tug-of-war with
+        // an owner that genuinely wins.
+        refusedAttempts = refusedFit === fitKey ? refusedAttempts + 1 : 1
+        refusedFit = fitKey
+        if (refusedAttempts >= MAX_REFUSED_CLAIM_RETRIES) {
+          return
+        }
+        lastRequestedFit = null
+        schedule()
+      })
+      .catch(() => undefined)
   }
 
   const schedule = (): void => {
