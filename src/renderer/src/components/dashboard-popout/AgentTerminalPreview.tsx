@@ -46,7 +46,10 @@ const ATTACH_RETRY_MAX_DELAY_MS = 5_000
 const LANE_MIN_CLAIM_COLS = 80
 // Upscaling a DOM-rendered terminal past ~1.6x turns crisp glyphs into mush.
 const MAX_PREVIEW_SCALE = 1.6
-const MIN_PREVIEW_SCALE = 0.2
+// Below this the glyphs stop being readable, so a very tall frame clips (and
+// anchors on the cursor) rather than shrinking further.
+const MIN_PREVIEW_SCALE = 0.6
+const FIT_FALLBACK_DELAY_MS = 120
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
@@ -165,12 +168,21 @@ export function AgentTerminalPreview({
       if (!screen || !box || !terminal) {
         return
       }
-      // Fill the box in both directions. Scaling down when the claimed grid is
-      // wider than the card was always here; scaling UP matters when the claim
-      // was refused and the pane's grid is narrower than the card, which
-      // otherwise leaves the lane sitting in dead space.
-      const widthScale = box.clientWidth / Math.max(1, screen.offsetWidth)
-      const scale = clamp(widthScale, MIN_PREVIEW_SCALE, MAX_PREVIEW_SCALE)
+      // Contain, never stretch. The frame's grid is whatever the PTY currently
+      // owns — the pane usually takes its geometry straight back after this
+      // preview claims it — so scaling on width alone made text size a function
+      // of the pane's column count: microscopic for a wide pane, huge for a
+      // narrow one. Fitting both axes keeps glyph size proportional to the card,
+      // and the readability floor lets a very tall frame clip and anchor instead
+      // of shrinking into pixel soup.
+      const scale = clamp(
+        Math.min(
+          box.clientWidth / Math.max(1, screen.offsetWidth),
+          box.clientHeight / Math.max(1, screen.offsetHeight)
+        ),
+        MIN_PREVIEW_SCALE,
+        MAX_PREVIEW_SCALE
+      )
       container.style.transform = scale === 1 ? '' : `scale(${scale})`
       // Anchor whichever end keeps the CURSOR row in view when the terminal is
       // taller than the box: a fresh shell prompts at the TOP of its screen
@@ -189,10 +201,17 @@ export function AgentTerminalPreview({
         return
       }
       fitScheduled = true
-      requestAnimationFrame(() => {
+      // Why the timer as well as rAF: a dashboard in a hidden or occluded
+      // window never gets a frame, and the preview would sit unfitted forever.
+      const runFit = (): void => {
+        if (!fitScheduled) {
+          return
+        }
         fitScheduled = false
         fitToBox()
-      })
+      }
+      requestAnimationFrame(runFit)
+      setTimeout(runFit, FIT_FALLBACK_DELAY_MS)
     }
 
     const gridClaim = createPreviewGridClaim({
@@ -201,6 +220,16 @@ export function AgentTerminalPreview({
       getTerminal: () => terminal,
       getViewRef: requiresViewReference ? () => viewRef : undefined,
       getLeaseId: () => leaseId,
+      // Why: main resizes the PTY, but this terminal keeps rendering the grid
+      // its last snapshot was parsed at. Without reconnecting at the new grid
+      // the preview shows a frame unrelated to its card, which the scale-to-fit
+      // then stretches or shrinks into nonsense.
+      onApplied: (size) => {
+        if (!terminal || (terminal.cols === size.cols && terminal.rows === size.rows)) {
+          return
+        }
+        void setup(true)
+      },
       ...(passive ? { minCols: LANE_MIN_CLAIM_COLS } : {})
     })
     // Why passive lanes claim too: a preview that never claims renders the pane's
@@ -495,6 +524,11 @@ export function AgentTerminalPreview({
       viewRef = connection.viewRef
       leaseId = connection.leaseId
       if (previousLeaseId && previousLeaseId !== leaseId) {
+        // Claim under the new lease first — see reclaimForNewLease.
+        await gridClaim.reclaimForNewLease()
+        if (disposed) {
+          return
+        }
         void window.api.terminalPreview.unsubscribe(ptyId, previousViewRef, previousLeaseId)
       }
       if (terminalViewRef.current && !viewRef) {

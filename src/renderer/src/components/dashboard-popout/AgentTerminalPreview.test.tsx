@@ -885,11 +885,14 @@ describe('AgentTerminalPreview', () => {
     await vi.advanceTimersByTimeAsync(200)
     expect(fit).toHaveBeenCalledTimes(1)
     expect(fit).toHaveBeenCalledWith('pty-1', 90, 30)
-
-    // A reconnect (e.g. the host reclaiming the grid) computes the same
-    // target — no repeat claim, so no resize tug-of-war with the host.
-    act(() => emitData?.({ type: 'resync', ptyId: 'pty-1' }))
+    // The claim resized the pty, so the preview reconnects to reparse its
+    // buffer at the grid that actually landed.
     await vi.waitFor(() => expect(connect).toHaveBeenCalledTimes(2))
+
+    // A further reconnect on the same lease computes the same target — no
+    // repeat claim, so no resize tug-of-war with the host.
+    act(() => emitData?.({ type: 'resync', ptyId: 'pty-1' }))
+    await vi.waitFor(() => expect(connect).toHaveBeenCalledTimes(3))
     await vi.advanceTimersByTimeAsync(400)
     expect(fit).toHaveBeenCalledTimes(1)
   })
@@ -978,6 +981,50 @@ describe('AgentTerminalPreview', () => {
       expect.objectContaining({ terminalHandle: 'current' }),
       'current-lease'
     )
+  })
+
+  it('claims the grid under a reconnect lease before releasing the old one', async () => {
+    vi.useFakeTimers()
+    const terminalView = {
+      ptyId: 'pty-1',
+      paneKey: 'tab:leaf',
+      worktreeId: 'wt-1',
+      executionHostId: 'local' as const
+    }
+    const snapshot = {
+      snapshot: { data: '', cols: 80, rows: 24, seq: 1 },
+      replay: [],
+      viewRef: { ...terminalView, terminalHandle: 'current' }
+    }
+    connect
+      .mockResolvedValueOnce({ ...snapshot, leaseId: 'lease-1' })
+      .mockResolvedValue({ ...snapshot, leaseId: 'lease-2' })
+    const view = render(<AgentTerminalPreview ptyId="pty-1" terminalView={terminalView} passive />)
+    await vi.waitFor(() => expect(terminalHarness.instances).toHaveLength(1))
+    const host = view.container.querySelector<HTMLElement>('.origin-bottom-left')!
+    const box = host.parentElement!
+    Object.defineProperty(box, 'clientWidth', { configurable: true, value: 900 })
+    Object.defineProperty(box, 'clientHeight', { configurable: true, value: 480 })
+    const terminalScreen = document.createElement('div')
+    terminalScreen.className = 'xterm-screen'
+    Object.defineProperty(terminalScreen, 'offsetWidth', { configurable: true, value: 800 })
+    Object.defineProperty(terminalScreen, 'offsetHeight', { configurable: true, value: 384 })
+    host.appendChild(terminalScreen)
+    // Claim under lease-1, then the applied grid drives a reconnect onto lease-2.
+    await vi.advanceTimersByTimeAsync(400)
+
+    // Ownership is per lease: releasing lease-1 first hands the grid back to the
+    // pane, whose resize resyncs the preview into an endless reconnect flap.
+    const reclaim = (fit.mock.calls as unknown[][]).findIndex((call) => call[4] === 'lease-2')
+    expect(reclaim).toBeGreaterThanOrEqual(0)
+    const release = (unsubscribe.mock.calls as unknown[][]).findIndex(
+      (call) => call[2] === 'lease-1'
+    )
+    expect(release).toBeGreaterThanOrEqual(0)
+    expect(fit.mock.invocationCallOrder[reclaim]!).toBeLessThan(
+      unsubscribe.mock.invocationCallOrder[release]!
+    )
+    vi.useRealTimers()
   })
 
   it('retries an attach whose view reference is not resolvable yet', async () => {

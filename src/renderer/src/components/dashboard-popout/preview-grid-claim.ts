@@ -32,31 +32,37 @@ export function createPreviewGridClaim(args: {
   /** Floor for the claimed grid — a lane keeps the agent's TUI above the width
    *  it wraps at, and lets the frame scale down instead of rewrapping. */
   minCols?: number
-}): { schedule: () => void; dispose: () => void } {
+  /** The grid now in effect on the PTY, whenever a claim actually lands. */
+  onApplied?: (size: { cols: number; rows: number }) => void
+}): {
+  schedule: () => void
+  reclaimForNewLease: () => Promise<void>
+  dispose: () => void
+} {
   let lastRequestedFit: string | null = null
   let refusedFit: string | null = null
   let refusedAttempts = 0
   let timer: ReturnType<typeof setTimeout> | null = null
   let disposed = false
 
-  const request = (): void => {
+  const request = (): Promise<void> => {
     const terminal = args.getTerminal()
     if (disposed || !terminal) {
-      return
+      return Promise.resolve()
     }
     const viewRef = args.getViewRef?.()
     if (args.getViewRef && !viewRef) {
-      return
+      return Promise.resolve()
     }
     const leaseId = args.getLeaseId?.()
     const screen = args.container.querySelector<HTMLElement>('.xterm-screen')
     const box = args.container.parentElement
     if (!screen || !box) {
-      return
+      return Promise.resolve()
     }
     const cell = measurePreviewTerminalCellSize(terminal, screen)
     if (!cell || box.clientWidth <= 0 || box.clientHeight <= 0) {
-      return
+      return Promise.resolve()
     }
     const minCols = clampGridAxis(args.minCols ?? FIT_MIN_COLS, FIT_MIN_COLS, FIT_MAX_COLS)
     const cols = clampGridAxis(Math.floor(box.clientWidth / cell.width), minCols, FIT_MAX_COLS)
@@ -67,7 +73,7 @@ export function createPreviewGridClaim(args: {
     )
     const fitKey = `${cols}x${rows}`
     if (fitKey === lastRequestedFit) {
-      return
+      return Promise.resolve()
     }
     lastRequestedFit = fitKey
     // The resize triggers a main-side resync push; the reconnect snapshot
@@ -77,7 +83,7 @@ export function createPreviewGridClaim(args: {
       viewRef || leaseId
         ? window.api.terminalPreview.fit(args.ptyId, cols, rows, viewRef, leaseId)
         : window.api.terminalPreview.fit(args.ptyId, cols, rows)
-    void requestFit
+    return requestFit
       .then((applied) => {
         if (disposed || lastRequestedFit !== fitKey) {
           return
@@ -85,6 +91,7 @@ export function createPreviewGridClaim(args: {
         if (applied) {
           refusedFit = null
           refusedAttempts = 0
+          args.onApplied?.(applied)
           return
         }
         // A refusal used to latch forever, leaving the lane stuck at whatever
@@ -111,12 +118,30 @@ export function createPreviewGridClaim(args: {
     }
     timer = setTimeout(() => {
       timer = null
-      request()
+      void request()
     }, FIT_REQUEST_DEBOUNCE_MS)
   }
 
   return {
     schedule,
+    /**
+     * Hand grid ownership to a reconnect's new lease BEFORE its predecessor is
+     * released. Ownership is held per subscription, so dropping the old lease
+     * first lets main reclaim the pane's grid, and the re-claim that follows
+     * resizes the pty again — a resize triggers a resync, which reconnects,
+     * which churns the lease: an endless flap. Claiming first makes the release
+     * a no-op because the new lease already owns the pty.
+     */
+    reclaimForNewLease: (): Promise<void> => {
+      lastRequestedFit = null
+      refusedFit = null
+      refusedAttempts = 0
+      if (timer) {
+        clearTimeout(timer)
+        timer = null
+      }
+      return request()
+    },
     dispose: (): void => {
       disposed = true
       if (timer) {

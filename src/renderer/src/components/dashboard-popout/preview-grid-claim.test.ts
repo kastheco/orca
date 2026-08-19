@@ -167,4 +167,37 @@ describe('createPreviewGridClaim', () => {
     expect(fit).toHaveBeenCalledWith('pty-1', 100, 30)
     claim.dispose()
   })
+  it('re-claims for a new lease before the old one is released', async () => {
+    vi.useFakeTimers()
+    const fit = vi.fn(async (_ptyId: string, cols: number, rows: number) => ({ cols, rows }))
+    Object.assign(window, { api: { terminalPreview: { fit } } })
+    const box = document.createElement('div')
+    const container = document.createElement('div')
+    const screen = document.createElement('div')
+    screen.className = 'xterm-screen'
+    box.appendChild(container)
+    container.appendChild(screen)
+    dimension(box, 'clientWidth', 900)
+    dimension(box, 'clientHeight', 480)
+    dimension(screen, 'offsetWidth', 800)
+    dimension(screen, 'offsetHeight', 384)
+    let lease = 'lease-1'
+    const claim = createPreviewGridClaim({
+      ptyId: 'pty-1',
+      container,
+      getTerminal: () => ({ cols: 80, rows: 24 }) as never,
+      getLeaseId: () => lease
+    })
+
+    claim.schedule()
+    await vi.advanceTimersByTimeAsync(200)
+    expect(fit).toHaveBeenCalledTimes(1)
+    // Same target grid: without the reset a reconnect would dedupe itself out
+    // and the fresh lease would own nothing.
+    lease = 'lease-2'
+    await claim.reclaimForNewLease()
+    expect(fit).toHaveBeenCalledTimes(2)
+    expect(fit).toHaveBeenLastCalledWith('pty-1', 90, 30, undefined, 'lease-2')
+    claim.dispose()
+  })
 })
