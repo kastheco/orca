@@ -96,6 +96,8 @@ export type WorkspaceSessionState = {
   terminalPtyIncarnationsByPaneKey?: Record<string, string>
   /** Monotonic host authority watermark for terminal membership in each repo. */
   terminalTopologyRevisionByRepoId?: Record<string, number>
+  /** User-selected child lanes and their order. Terminal ownership stays runtime-only. */
+  laneDashboardChildOrderByWorkspaceKey?: Record<WorkspaceKey, WorkspaceKey[]>
   /** Legacy per-surface fences migrated into terminalTopologyRevisionByRepoId on load. */
   terminalSurfaceTombstonesByPaneKey?: Record<
     string,

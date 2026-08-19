@@ -1,7 +1,7 @@
-import { Suspense, useMemo } from 'react'
+import { Suspense, useMemo, useState } from 'react'
 import { lazyWithRetry as lazy } from '@/lib/lazy-with-retry'
 import { useDroppable } from '@dnd-kit/core'
-import { Ellipsis, X } from 'lucide-react'
+import { Ellipsis, LayoutDashboard, X } from 'lucide-react'
 import { useAppStore } from '../../store'
 import {
   DropdownMenu,
@@ -19,6 +19,9 @@ import { resolveGroupTabFromVisibleId } from './tab-group-visible-id'
 import { getTabPaneBodyDroppableId, type HoveredTabInsertion } from './useTabDragSplit'
 import { tabGroupBodyAnchorName } from './tab-group-body-anchor'
 import { translate } from '@/i18n/i18n'
+import { LaneDashboard } from '@/components/lane-dashboard/LaneDashboard'
+import { worktreeWorkspaceKey } from '../../../../shared/workspace-scope'
+import type { WorkspaceKey } from '../../../../shared/folder-workspace-types'
 
 const EditorPanel = lazy(() => import('../editor/EditorPanel'))
 
@@ -57,6 +60,19 @@ export default function TabGroupPanel({
 }): React.JSX.Element {
   const rightSidebarOpen = useAppStore((state) => state.rightSidebarOpen)
   const sidebarOpen = useAppStore((state) => state.sidebarOpen)
+  const [laneDashboardOpen, setLaneDashboardOpen] = useState(false)
+  const parentWorkspaceKey = (
+    worktreeId.startsWith('folder:') ? worktreeId : worktreeWorkspaceKey(worktreeId)
+  ) as WorkspaceKey
+  const hasLaneChildren = useAppStore(
+    (state) =>
+      Object.values(state.workspaceLineageByChildKey).some(
+        (lineage) => lineage.parentWorkspaceKey === parentWorkspaceKey
+      ) ||
+      Object.values(state.worktreeLineageById).some(
+        (lineage) => worktreeWorkspaceKey(lineage.parentWorktreeId) === parentWorkspaceKey
+      )
+  )
 
   const model = useTabGroupWorkspaceModel({ groupId, worktreeId })
   const { activeTab, browserItems, commands, editorItems, tabBarOrder, terminalTabs } = model
@@ -236,6 +252,23 @@ export default function TabGroupPanel({
               {isFocused ? (
                 <TabBarQuickCommandsButton worktreeId={worktreeId} groupId={groupId} />
               ) : null}
+              {isFocused && hasLaneChildren ? (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      className={menuButtonClassName}
+                      aria-label="Open Lane Dashboard"
+                      onClick={() => setLaneDashboardOpen(true)}
+                    >
+                      <LayoutDashboard className="size-4" />
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom" sideOffset={6}>
+                    Lane Dashboard
+                  </TooltipContent>
+                </Tooltip>
+              ) : null}
               {isFocused && hasSplitGroups ? (
                 <Tooltip>
                   <DropdownMenu modal={false}>
@@ -303,6 +336,12 @@ export default function TabGroupPanel({
         className="relative flex-1 min-h-0 overflow-hidden"
         style={bodyAnchorStyle}
       >
+        {laneDashboardOpen ? (
+          <LaneDashboard
+            parentWorkspaceKey={parentWorkspaceKey}
+            onClose={() => setLaneDashboardOpen(false)}
+          />
+        ) : null}
         {/* Why: empty anchor so the agent-sessions tour reads as a terminal-area tip, not toolbar chrome. */}
         {isFocused ? (
           <div

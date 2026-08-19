@@ -246,6 +246,16 @@ export function buildDashboardSnapshot(
       cards.push({
         paneKey: row.paneKey,
         ptyId,
+        ...(ptyId && hostMetadata?.executionHostId
+          ? {
+              terminalView: {
+                ptyId,
+                paneKey: routingPaneKey,
+                worktreeId,
+                executionHostId: hostMetadata.executionHostId
+              }
+            }
+          : {}),
         agentType: row.agentType,
         bucket,
         dotState,

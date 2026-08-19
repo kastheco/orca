@@ -1,3 +1,4 @@
+/* eslint-disable max-lines -- Why: the persisted workspace schema stays centralized so readers, migrations, and compatibility defaults validate one contract. */
 /* Why: the workspace session JSON is written to disk by older builds and read
  * back by newer ones. A field type flip (e.g. ptyId going from string to an
  * object) or a truncated write could poison Zustand state and crash the
@@ -312,6 +313,10 @@ export const workspaceSessionStateSchema: z.ZodType<WorkspaceSessionState> = z.o
   terminalTopologyRevisionByRepoId: salvagedOptional(
     'terminalTopologyRevisionByRepoId',
     salvagingRecord(z.string(), z.number().int().nonnegative())
+  ),
+  laneDashboardChildOrderByWorkspaceKey: salvagedOptional(
+    'laneDashboardChildOrderByWorkspaceKey',
+    salvagingRecord(workspaceKeySchema, salvagingArray(workspaceKeySchema))
   ),
   terminalSurfaceTombstonesByPaneKey: salvagedOptional(
     'terminalSurfaceTombstonesByPaneKey',

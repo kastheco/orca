@@ -14,7 +14,9 @@ import type {
 } from '../shared/dashboard-snapshot'
 import type {
   TerminalPreviewConnectResult,
-  TerminalPreviewDataPayload
+  TerminalPreviewDataPayload,
+  TerminalPreviewViewCandidate,
+  TerminalPreviewViewReference
 } from '../shared/terminal-preview'
 import type { CliInstallStatus } from '../shared/cli-install-types'
 import type { AgentHookInstallStatus } from '../shared/agent-hook-types'
@@ -2486,21 +2488,41 @@ const api = {
   terminalPreview: {
     connect: (
       ptyId: string,
-      opts?: { scrollbackRows?: number }
+      opts?: {
+        scrollbackRows?: number
+        view?: TerminalPreviewViewCandidate
+        lease?: true
+      }
     ): Promise<TerminalPreviewConnectResult> =>
-      ipcRenderer.invoke('terminalPreview:connect', { ptyId, opts }),
-    input: (ptyId: string, data: string): Promise<boolean> =>
-      ipcRenderer.invoke('terminalPreview:input', { ptyId, data }),
+      ipcRenderer.invoke('terminalPreview:connect', { ptyId, view: opts?.view, opts }),
+    input: (
+      ptyId: string,
+      data: string,
+      viewRef?: TerminalPreviewViewReference,
+      leaseId?: string
+    ): Promise<boolean> =>
+      ipcRenderer.invoke('terminalPreview:input', { ptyId, data, viewRef, leaseId }),
     fit: (
       ptyId: string,
       cols: number,
-      rows: number
+      rows: number,
+      viewRef?: TerminalPreviewViewReference,
+      leaseId?: string
     ): Promise<{ cols: number; rows: number } | null> =>
-      ipcRenderer.invoke('terminalPreview:fit', { ptyId, cols, rows }),
-    ack: (ptyId: string, bytes: number): Promise<void> =>
-      ipcRenderer.invoke('terminalPreview:ack', { ptyId, bytes }),
-    unsubscribe: (ptyId: string): Promise<void> =>
-      ipcRenderer.invoke('terminalPreview:unsubscribe', { ptyId }),
+      ipcRenderer.invoke('terminalPreview:fit', { ptyId, cols, rows, viewRef, leaseId }),
+    ack: (
+      ptyId: string,
+      bytes: number,
+      viewRef?: TerminalPreviewViewReference,
+      leaseId?: string
+    ): Promise<void> =>
+      ipcRenderer.invoke('terminalPreview:ack', { ptyId, bytes, viewRef, leaseId }),
+    unsubscribe: (
+      ptyId: string,
+      viewRef?: TerminalPreviewViewReference,
+      leaseId?: string
+    ): Promise<void> =>
+      ipcRenderer.invoke('terminalPreview:unsubscribe', { ptyId, viewRef, leaseId }),
     onData: (callback: (payload: TerminalPreviewDataPayload) => void): (() => void) => {
       const listener = (
         _event: Electron.IpcRendererEvent,

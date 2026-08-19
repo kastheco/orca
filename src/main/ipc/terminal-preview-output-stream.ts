@@ -72,6 +72,8 @@ export class TerminalPreviewOutputStream {
   constructor(
     readonly contents: WebContents,
     readonly ptyId: string,
+    readonly viewId: string | undefined,
+    readonly leaseId: string | undefined,
     private readonly releaseRawView: () => void,
     private readonly onDispose: (stream: TerminalPreviewOutputStream) => void
   ) {}
@@ -191,7 +193,12 @@ export class TerminalPreviewOutputStream {
       if (this.inFlightBytes === 0) {
         this.resyncPending = false
         this.awaitingReconnect = true
-        this.send({ type: 'resync', ptyId: this.ptyId })
+        this.send({
+          type: 'resync',
+          ptyId: this.ptyId,
+          ...(this.viewId ? { viewId: this.viewId } : {}),
+          ...(this.leaseId ? { leaseId: this.leaseId } : {})
+        })
       }
       return
     }
@@ -202,7 +209,16 @@ export class TerminalPreviewOutputStream {
       }
       this.pendingBatches.shift()
       this.pendingBatchBytes -= next.bytes
-      if (this.send({ type: 'data', ptyId: this.ptyId, data: next.data, bytes: next.bytes })) {
+      if (
+        this.send({
+          type: 'data',
+          ptyId: this.ptyId,
+          ...(this.viewId ? { viewId: this.viewId } : {}),
+          ...(this.leaseId ? { leaseId: this.leaseId } : {}),
+          data: next.data,
+          bytes: next.bytes
+        })
+      ) {
         this.inFlightBytes += next.bytes
       }
     }
@@ -216,7 +232,16 @@ export class TerminalPreviewOutputStream {
       this.pendingBatches.length === 0 &&
       (this.inFlightBytes === 0 || this.inFlightBytes + bytes <= OUTPUT_IN_FLIGHT_MAX_BYTES)
     ) {
-      if (this.send({ type: 'data', ptyId: this.ptyId, data, bytes })) {
+      if (
+        this.send({
+          type: 'data',
+          ptyId: this.ptyId,
+          ...(this.viewId ? { viewId: this.viewId } : {}),
+          ...(this.leaseId ? { leaseId: this.leaseId } : {}),
+          data,
+          bytes
+        })
+      ) {
         this.inFlightBytes += bytes
       }
       return

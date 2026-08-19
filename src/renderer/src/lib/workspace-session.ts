@@ -1,3 +1,4 @@
+/* eslint-disable max-lines -- Why: workspace snapshot persistence and normalization share one compatibility boundary so restored state cannot drift from the current store. */
 import type { BrowserPage, BrowserWorkspace } from '../../../shared/browser-workspace-types'
 import type { WorkspaceVisibleTabType } from '../../../shared/tab-types'
 import type {
@@ -54,6 +55,7 @@ export type WorkspaceSessionSnapshot = Pick<
 > & {
   activeWorkspaceExecutionHostId?: AppState['activeWorkspaceExecutionHostId']
   sleepingAgentSessionsByPaneKey?: AppState['sleepingAgentSessionsByPaneKey']
+  laneDashboardChildOrderByWorkspaceKey?: AppState['laneDashboardChildOrderByWorkspaceKey']
 }
 
 // Why: shallow-equality gate for the debounced session writer; _exhaustive below keeps it in sync with the snapshot type.
@@ -86,6 +88,7 @@ export const SESSION_RELEVANT_FIELDS = [
   'lastKnownRelayPtyIdByTabId',
   'lastVisitedAtByWorktreeId',
   'defaultTerminalTabsAppliedByWorktreeId',
+  'laneDashboardChildOrderByWorkspaceKey',
   'sleepingAgentSessionsByPaneKey'
 ] as const satisfies readonly (keyof WorkspaceSessionSnapshot)[]
 
@@ -333,6 +336,10 @@ export function buildWorkspaceSessionPayload(
       snapshot.defaultTerminalTabsAppliedByWorktreeId &&
       Object.keys(snapshot.defaultTerminalTabsAppliedByWorktreeId).length > 0
         ? snapshot.defaultTerminalTabsAppliedByWorktreeId
+        : undefined,
+    laneDashboardChildOrderByWorkspaceKey:
+      Object.keys(snapshot.laneDashboardChildOrderByWorkspaceKey ?? {}).length > 0
+        ? snapshot.laneDashboardChildOrderByWorkspaceKey
         : undefined,
     ...buildSleepingAgentSessionData(snapshot)
   }

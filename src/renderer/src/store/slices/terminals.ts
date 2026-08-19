@@ -840,6 +840,7 @@ type WorkspaceHydrationPatch = Pick<
   | 'worktreesByRepo'
   | 'lastVisitedAtByWorktreeId'
   | 'defaultTerminalTabsAppliedByWorktreeId'
+  | 'laneDashboardChildOrderByWorkspaceKey'
   | 'automaticAgentResumeClaimsByTabId'
   | 'sleepingAgentSessionsByPaneKey'
   | 'pendingReconnectWorktreeIds'
@@ -4104,6 +4105,17 @@ export const createTerminalSlice: StateCreator<AppState, [], [], TerminalSlice> 
         lastVisitedAtByWorktreeId: session.lastVisitedAtByWorktreeId ?? {},
         defaultTerminalTabsAppliedByWorktreeId:
           session.defaultTerminalTabsAppliedByWorktreeId ?? {},
+        laneDashboardChildOrderByWorkspaceKey: options?.replaceWorkspaceKeys
+          ? replaceHydratedRecordKeys(
+              s.laneDashboardChildOrderByWorkspaceKey,
+              session.laneDashboardChildOrderByWorkspaceKey ?? {},
+              new Set(
+                options.replaceWorkspaceKeys.map((key) =>
+                  key.startsWith('folder:') ? key : worktreeWorkspaceKey(key)
+                )
+              )
+            )
+          : (session.laneDashboardChildOrderByWorkspaceKey ?? {}),
         automaticAgentResumeClaimsByTabId: {},
         sleepingAgentSessionsByPaneKey,
         pendingReconnectWorktreeIds,

@@ -1,4 +1,5 @@
 import type { Terminal } from '@xterm/xterm'
+import type { TerminalPreviewViewReference } from '../../../../shared/terminal-preview'
 
 const FIT_REQUEST_DEBOUNCE_MS = 200
 // Mirror the runtime's clampTerminalViewport so a request always matches what lands.
@@ -24,6 +25,9 @@ export function createPreviewGridClaim(args: {
   ptyId: string
   container: HTMLElement
   getTerminal: () => Terminal | null
+  getViewRef?: () => TerminalPreviewViewReference | undefined
+  getLeaseId?: () => string | undefined
+  isActive?: () => boolean
 }): { schedule: () => void; dispose: () => void } {
   let lastRequestedFit: string | null = null
   let timer: ReturnType<typeof setTimeout> | null = null
@@ -31,9 +35,14 @@ export function createPreviewGridClaim(args: {
 
   const request = (): void => {
     const terminal = args.getTerminal()
-    if (disposed || !terminal) {
+    if (disposed || !terminal || args.isActive?.() === false) {
       return
     }
+    const viewRef = args.getViewRef?.()
+    if (args.getViewRef && !viewRef) {
+      return
+    }
+    const leaseId = args.getLeaseId?.()
     const screen = args.container.querySelector<HTMLElement>('.xterm-screen')
     const box = args.container.parentElement
     if (!screen || !box) {
@@ -66,7 +75,11 @@ export function createPreviewGridClaim(args: {
     // The resize triggers a main-side resync push; the reconnect snapshot
     // carries the new grid. If the claim didn't land (a phone owns the size),
     // the dialog's scaled fallback rendering stays correct as-is.
-    void window.api.terminalPreview.fit(args.ptyId, cols, rows).catch(() => undefined)
+    const requestFit =
+      viewRef || leaseId
+        ? window.api.terminalPreview.fit(args.ptyId, cols, rows, viewRef, leaseId)
+        : window.api.terminalPreview.fit(args.ptyId, cols, rows)
+    void requestFit.catch(() => undefined)
   }
 
   const schedule = (): void => {

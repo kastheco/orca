@@ -28,8 +28,24 @@ export type TerminalPreviewConnectResult = {
   replay: TerminalPreviewReplayChunk[]
   /** Snapshot acquisition overflowed twice; refresh without blanking the existing view. */
   resyncRequired?: boolean
+  /** Incarnation-bound authority for every mutation after passive attach. */
+  viewRef?: TerminalPreviewViewReference
+  /** Connect-bound authority so stale callbacks cannot target a replacement stream. */
+  leaseId?: string
 }
 
 export type TerminalPreviewDataPayload =
-  | { type: 'data'; ptyId: string; data: string; bytes: number }
-  | { type: 'resync'; ptyId: string }
+  | { type: 'data'; ptyId: string; viewId?: string; leaseId?: string; data: string; bytes: number }
+  | { type: 'resync'; ptyId: string; viewId?: string; leaseId?: string }
+import type { ExecutionHostId } from './execution-host'
+
+export type TerminalPreviewViewCandidate = {
+  ptyId: string
+  paneKey: string
+  worktreeId: string
+  executionHostId: ExecutionHostId
+}
+
+export type TerminalPreviewViewReference = TerminalPreviewViewCandidate & {
+  terminalHandle: string
+}

@@ -8,6 +8,7 @@ import { resolveTerminalPasteRuntime } from '@/components/terminal-pane/terminal
 import { TERMINAL_PASTE_MAX_BYTES } from '@/components/terminal-pane/terminal-paste-limits'
 import { pasteTerminalText } from '@/components/terminal-pane/terminal-bracketed-paste'
 import type { DashboardCardTerminalInput } from '../../../../shared/dashboard-snapshot'
+import type { TerminalPreviewViewReference } from '../../../../shared/terminal-preview'
 
 /**
  * Clipboard paste for the preview terminal, on the pane's coordinator: large
@@ -20,6 +21,8 @@ export function createPreviewClipboardPaster(deps: {
   getTerminal: () => Terminal | null
   getTerminalInput: () => DashboardCardTerminalInput | null
   isDisposed: () => boolean
+  getViewRef?: () => TerminalPreviewViewReference | undefined
+  getLeaseId?: () => string | undefined
 }): (activeElementAtDispatch: Element | null, source: 'keyboard' | 'app-menu') => Promise<void> {
   return async (activeElementAtDispatch, source) => {
     let text: string
@@ -60,7 +63,16 @@ export function createPreviewClipboardPaster(deps: {
     await executeTerminalPastePlan(plan, {
       // Why: stream large pastes so the renderer never emits one huge IPC payload.
       pasteText: (text, options) => pasteTerminalText(pasteTerminal, text, options),
-      writePty: (data) => window.api.terminalPreview.input(deps.ptyId, data),
+      writePty: (data) => {
+        const viewRef = deps.getViewRef?.()
+        if (deps.getViewRef && !viewRef) {
+          return Promise.resolve(false)
+        }
+        const leaseId = deps.getLeaseId?.()
+        return viewRef || leaseId
+          ? window.api.terminalPreview.input(deps.ptyId, data, viewRef, leaseId)
+          : window.api.terminalPreview.input(deps.ptyId, data)
+      },
       isTargetCurrent: targetIsCurrent,
       // Why: if focus changes mid-bracketed paste, the closing marker must still reach the live PTY.
       canContinue: () => true

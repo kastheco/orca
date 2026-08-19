@@ -6,7 +6,9 @@ import type {
 } from '../../shared/dashboard-snapshot'
 import type {
   TerminalPreviewConnectResult,
-  TerminalPreviewDataPayload
+  TerminalPreviewDataPayload,
+  TerminalPreviewViewCandidate,
+  TerminalPreviewViewReference
 } from '../../shared/terminal-preview'
 
 export type DashboardApi = {
@@ -31,12 +33,32 @@ export type DashboardApi = {
 export type TerminalPreviewApi = {
   connect: (
     ptyId: string,
-    opts?: { scrollbackRows?: number }
+    opts?: { scrollbackRows?: number; view?: TerminalPreviewViewCandidate; lease?: true }
   ) => Promise<TerminalPreviewConnectResult>
-  input: (ptyId: string, data: string) => Promise<boolean>
+  input: (
+    ptyId: string,
+    data: string,
+    viewRef?: TerminalPreviewViewReference,
+    leaseId?: string
+  ) => Promise<boolean>
   /** Claim the PTY grid for the preview dialog; resolves to the size actually in effect. */
-  fit: (ptyId: string, cols: number, rows: number) => Promise<{ cols: number; rows: number } | null>
-  ack: (ptyId: string, bytes: number) => Promise<void>
-  unsubscribe: (ptyId: string) => Promise<void>
+  fit: (
+    ptyId: string,
+    cols: number,
+    rows: number,
+    viewRef?: TerminalPreviewViewReference,
+    leaseId?: string
+  ) => Promise<{ cols: number; rows: number } | null>
+  ack: (
+    ptyId: string,
+    bytes: number,
+    viewRef?: TerminalPreviewViewReference,
+    leaseId?: string
+  ) => Promise<void>
+  unsubscribe: (
+    ptyId: string,
+    viewRef?: TerminalPreviewViewReference,
+    leaseId?: string
+  ) => Promise<void>
   onData: (callback: (payload: TerminalPreviewDataPayload) => void) => () => void
 }

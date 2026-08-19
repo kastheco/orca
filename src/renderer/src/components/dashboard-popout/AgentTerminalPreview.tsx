@@ -1,3 +1,4 @@
+/* eslint-disable max-lines -- Why: one xterm preview owns connection replay, passive lane behavior, input, sizing, and teardown as a single lifecycle. */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
@@ -24,7 +25,11 @@ import { useAppStore } from '@/store'
 import { installPreviewTerminalKeyHandler } from './preview-terminal-key-handler'
 import { createPreviewGridClaim } from './preview-grid-claim'
 import { installPreviewTerminalAppMenuClipboard } from './preview-terminal-app-menu-clipboard'
-import type { TerminalPreviewDataPayload } from '../../../../shared/terminal-preview'
+import type {
+  TerminalPreviewDataPayload,
+  TerminalPreviewViewCandidate,
+  TerminalPreviewViewReference
+} from '../../../../shared/terminal-preview'
 
 const PREVIEW_SCROLLBACK_ROWS = 24
 // Why: main only ever serializes PREVIEW_SCROLLBACK_ROWS of history into this
@@ -52,11 +57,16 @@ function clamp(value: number, min: number, max: number): number {
 export function AgentTerminalPreview({
   ptyId,
   terminalInput = null,
+  terminalView,
+  passive = false,
   className
 }: {
   ptyId: string
   /** Host-input facts relayed with the card; null routes bytes by client OS. */
   terminalInput?: DashboardCardTerminalInput | null
+  terminalView?: TerminalPreviewViewCandidate
+  /** Lane previews attach without taking focus or viewport ownership. */
+  passive?: boolean
   className?: string
 }): React.JSX.Element {
   const containerRef = useRef<HTMLDivElement>(null)
@@ -69,6 +79,11 @@ export function AgentTerminalPreview({
   const settingsRef = useRef(settings)
   const macOptionAsAltRef = useRef(macOptionAsAlt)
   const terminalInputRef = useRef(terminalInput)
+  const terminalViewRef = useRef(terminalView)
+  const terminalViewKey = terminalView
+    ? `${terminalView.ptyId}\0${terminalView.paneKey}\0${terminalView.worktreeId}\0${terminalView.executionHostId}`
+    : ''
+  const requiresViewReference = Boolean(terminalView)
   const { terminalTheme, terminalMode } = useMemo(() => {
     if (!settings) {
       return { terminalTheme: null, terminalMode: 'dark' as const }
@@ -92,7 +107,8 @@ export function AgentTerminalPreview({
     settingsRef.current = settings
     macOptionAsAltRef.current = macOptionAsAlt
     terminalInputRef.current = terminalInput
-  }, [settings, macOptionAsAlt, terminalInput])
+    terminalViewRef.current = terminalView
+  }, [settings, macOptionAsAlt, terminalInput, terminalView])
 
   useEffect(() => {
     setPtyGone(false)
@@ -101,6 +117,9 @@ export function AgentTerminalPreview({
       return
     }
     let disposed = false
+    let viewRef: TerminalPreviewViewReference | undefined
+    let leaseId: string | undefined
+    let viewportActive = !passive
     let terminal: Terminal | null = null
     let offData: (() => void) | null = null
     let userInputDisposable: { dispose: () => void } | null = null
@@ -149,8 +168,17 @@ export function AgentTerminalPreview({
     const gridClaim = createPreviewGridClaim({
       ptyId,
       container,
-      getTerminal: () => terminal
+      getTerminal: () => terminal,
+      getViewRef: requiresViewReference ? () => viewRef : undefined,
+      getLeaseId: () => leaseId,
+      isActive: () => viewportActive
     })
+    const activateViewport = (): void => {
+      viewportActive = true
+      gridClaim.schedule()
+    }
+    container.addEventListener('focusin', activateViewport)
+    container.addEventListener('pointerdown', activateViewport)
     // Box growth/shrink (window resize) changes the reachable grid.
     const boxResizeObserver =
       typeof ResizeObserver === 'undefined'
@@ -186,11 +214,21 @@ export function AgentTerminalPreview({
         pendingLivePayloads.push(payload)
         return
       }
+      const payloadViewRef = viewRef
       writeReplayed(
         payload.data,
         () => {
           if (!disposed) {
-            void window.api.terminalPreview.ack(ptyId, payload.bytes)
+            const ackRequest =
+              payloadViewRef || payload.leaseId
+                ? window.api.terminalPreview.ack(
+                    ptyId,
+                    payload.bytes,
+                    payloadViewRef,
+                    payload.leaseId
+                  )
+                : window.api.terminalPreview.ack(ptyId, payload.bytes)
+            void ackRequest
           }
         },
         true
@@ -202,7 +240,9 @@ export function AgentTerminalPreview({
       container,
       getTerminal: () => terminal,
       getTerminalInput: () => terminalInputRef.current,
-      isDisposed: () => disposed
+      isDisposed: () => disposed,
+      getViewRef: requiresViewReference ? () => viewRef : undefined,
+      getLeaseId: () => leaseId
     })
 
     const disposeImeNativeTextBridge = (): void => {
@@ -268,7 +308,15 @@ export function AgentTerminalPreview({
         if (userInputDisposable ? !signaledUserInput : replayDepth > 0) {
           return
         }
-        void window.api.terminalPreview.input(ptyId, data)
+        if (requiresViewReference && !viewRef) {
+          return
+        }
+        activateViewport()
+        const inputRequest =
+          viewRef || leaseId
+            ? window.api.terminalPreview.input(ptyId, data, viewRef, leaseId)
+            : window.api.terminalPreview.input(ptyId, data)
+        void inputRequest
       })
     }
 
@@ -339,7 +387,9 @@ export function AgentTerminalPreview({
       }
       scheduleFit()
       gridClaim.schedule()
-      terminal.focus()
+      if (!passive) {
+        terminal.focus()
+      }
     }
 
     const setup = async (replaceExisting = false): Promise<void> => {
@@ -349,9 +399,14 @@ export function AgentTerminalPreview({
       }
       refreshInFlight = true
       const connection = await window.api.terminalPreview.connect(ptyId, {
-        scrollbackRows: PREVIEW_SCROLLBACK_ROWS
+        scrollbackRows: PREVIEW_SCROLLBACK_ROWS,
+        lease: true,
+        ...(terminalViewRef.current ? { view: terminalViewRef.current } : {})
       })
       if (disposed) {
+        if (connection.viewRef || connection.leaseId) {
+          void window.api.terminalPreview.unsubscribe(ptyId, connection.viewRef, connection.leaseId)
+        }
         return
       }
       const snap = connection.snapshot
@@ -370,7 +425,23 @@ export function AgentTerminalPreview({
         terminal?.dispose()
         terminal = null
         terminalRef.current = null
-        void window.api.terminalPreview.unsubscribe(ptyId)
+        const unsubscribeRequest =
+          viewRef || leaseId
+            ? window.api.terminalPreview.unsubscribe(ptyId, viewRef, leaseId)
+            : window.api.terminalPreview.unsubscribe(ptyId)
+        void unsubscribeRequest
+        return
+      }
+      const previousViewRef = viewRef
+      const previousLeaseId = leaseId
+      viewRef = connection.viewRef
+      leaseId = connection.leaseId
+      if (previousLeaseId && previousLeaseId !== leaseId) {
+        void window.api.terminalPreview.unsubscribe(ptyId, previousViewRef, previousLeaseId)
+      }
+      if (terminalViewRef.current && !viewRef) {
+        refreshInFlight = false
+        setPtyGone(true)
         return
       }
       refreshInFlight = false
@@ -388,7 +459,12 @@ export function AgentTerminalPreview({
     })
 
     offData = window.api.terminalPreview.onData((payload) => {
-      if (payload.ptyId !== ptyId) {
+      if (
+        payload.ptyId !== ptyId ||
+        (requiresViewReference && (!viewRef || payload.viewId !== viewRef.terminalHandle)) ||
+        (!requiresViewReference && payload.viewId) ||
+        (leaseId ? payload.leaseId !== leaseId : Boolean(payload.leaseId))
+      ) {
         return
       }
       if (payload.type === 'resync') {
@@ -406,6 +482,8 @@ export function AgentTerminalPreview({
         clearTimeout(retryTimer)
       }
       gridClaim.dispose()
+      container.removeEventListener('focusin', activateViewport)
+      container.removeEventListener('pointerdown', activateViewport)
       boxResizeObserver?.disconnect()
       disposeAppMenuClipboard()
       offData?.()
@@ -413,11 +491,15 @@ export function AgentTerminalPreview({
       disposeImeNativeTextBridge()
       disposeTerminalCompatibility?.()
       disposeKeyHandler?.()
-      void window.api.terminalPreview.unsubscribe(ptyId)
+      const unsubscribeRequest =
+        viewRef || leaseId
+          ? window.api.terminalPreview.unsubscribe(ptyId, viewRef, leaseId)
+          : window.api.terminalPreview.unsubscribe(ptyId)
+      void unsubscribeRequest
       terminal?.dispose()
       terminalRef.current = null
     }
-  }, [ptyId, terminalTheme, terminalMode])
+  }, [passive, ptyId, requiresViewReference, terminalViewKey, terminalTheme, terminalMode])
 
   // Why: appearance settings must land on the open terminal, and the OS input
   // source can flip Option-as-Alt with no settings change at all. A remount

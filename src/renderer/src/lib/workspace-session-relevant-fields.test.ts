@@ -33,6 +33,7 @@ describe('SESSION_RELEVANT_FIELDS', () => {
     lastKnownRelayPtyIdByTabId: true,
     lastVisitedAtByWorktreeId: true,
     defaultTerminalTabsAppliedByWorktreeId: true,
+    laneDashboardChildOrderByWorkspaceKey: true,
     sleepingAgentSessionsByPaneKey: true
   }
 

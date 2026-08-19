@@ -1,7 +1,10 @@
+/* eslint-disable max-lines -- Why: terminal preview subscriptions, incarnation fencing, leases, input, and fit claims share one privileged IPC lifecycle and must clean up through the same authority map. */
 import { ipcMain, type WebContents } from 'electron'
 import type {
   TerminalPreviewConnectResult,
-  TerminalPreviewSnapshot
+  TerminalPreviewSnapshot,
+  TerminalPreviewViewCandidate,
+  TerminalPreviewViewReference
 } from '../../shared/terminal-preview'
 import type { OrcaRuntimeService } from '../runtime/orca-runtime'
 import { isDashboardPopoutRenderer } from '../window/dashboard-popout-window'
@@ -12,6 +15,7 @@ import {
 } from './terminal-preview-output-stream'
 
 const PREVIEW_ID_MAX_LENGTH = 4096
+const PREVIEW_LEASE_ID_MAX_LENGTH = 128
 
 function isValidPtyId(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= PREVIEW_ID_MAX_LENGTH
@@ -32,31 +36,67 @@ export function registerTerminalPreviewHandlers(runtime: OrcaRuntimeService): vo
   ipcMain.removeHandler('terminalPreview:fit')
 
   const subscriptionsByContents = new Map<number, Map<string, TerminalPreviewOutputStream>>()
+  let nextLeaseId = 0
   // Why: the preview dialog claims the PTY grid through the remote-desktop
   // viewer registry so the main-window pane parks and later reclaims its own
   // geometry. Claims are tracked per viewer webContents so an explicit
   // unsubscribe or a destroyed window always releases the size floor.
-  const fitClaimsByContents = new Map<number, Map<string, symbol>>()
+  const fitClaimsByContents = new Map<
+    number,
+    Map<string, { ptyId: string; viewerKey: string; token: symbol }>
+  >()
 
-  const previewViewerKey = (contentsId: number): string => `dashboard-popout:${contentsId}`
+  const previewViewerKey = (contentsId: number, viewId?: string): string =>
+    viewId ? `dashboard-popout:${contentsId}:${viewId}` : `dashboard-popout:${contentsId}`
+  const subscriptionKey = (ptyId: string, viewRef?: TerminalPreviewViewReference): string =>
+    viewRef?.terminalHandle ?? ptyId
+  const validLeaseId = (value: unknown): value is string =>
+    typeof value === 'string' && value.length > 0 && value.length <= PREVIEW_LEASE_ID_MAX_LENGTH
+  const requestKey = (
+    ptyId: string,
+    viewRef?: TerminalPreviewViewReference,
+    leaseId?: string
+  ): string => leaseId ?? subscriptionKey(ptyId, viewRef)
+  const currentView = (viewRef: unknown): viewRef is TerminalPreviewViewReference =>
+    Boolean(
+      viewRef &&
+      typeof viewRef === 'object' &&
+      runtime.isTerminalPreviewViewReferenceCurrent(viewRef as TerminalPreviewViewReference)
+    )
+  const currentViewForPty = (
+    ptyId: string,
+    viewRef: unknown
+  ): viewRef is TerminalPreviewViewReference => currentView(viewRef) && viewRef.ptyId === ptyId
+  const exactViewForPty = (
+    ptyId: string,
+    viewRef: unknown
+  ): viewRef is TerminalPreviewViewReference =>
+    Boolean(
+      viewRef &&
+      typeof viewRef === 'object' &&
+      (viewRef as TerminalPreviewViewReference).ptyId === ptyId &&
+      typeof (viewRef as TerminalPreviewViewReference).terminalHandle === 'string' &&
+      (viewRef as TerminalPreviewViewReference).terminalHandle.length > 0
+    )
 
-  const releaseFitClaim = (contentsId: number, ptyId: string): void => {
+  const releaseFitClaim = (contentsId: number, key: string): void => {
     const claimed = fitClaimsByContents.get(contentsId)
-    if (!claimed?.delete(ptyId)) {
+    const claim = claimed?.get(key)
+    if (!claimed || !claim) {
       return
     }
+    claimed.delete(key)
     if (claimed.size === 0) {
       fitClaimsByContents.delete(contentsId)
     }
-    void runtime
-      .unregisterRemoteDesktopViewer(ptyId, previewViewerKey(contentsId))
-      .catch(() => undefined)
+    void runtime.unregisterRemoteDesktopViewer(claim.ptyId, claim.viewerKey).catch(() => undefined)
   }
 
   const removeSubscription = (subscription: TerminalPreviewOutputStream): void => {
     const perPty = subscriptionsByContents.get(subscription.contents.id)
-    if (perPty?.get(subscription.ptyId) === subscription) {
-      perPty.delete(subscription.ptyId)
+    const key = subscription.leaseId ?? subscription.viewId ?? subscription.ptyId
+    if (perPty?.get(key) === subscription) {
+      perPty.delete(key)
     }
   }
 
@@ -69,8 +109,8 @@ export function registerTerminalPreviewHandlers(runtime: OrcaRuntimeService): vo
       subscriptionsByContents.delete(contentsId)
     }
     // Why: releasing one claim mutates this map while the remaining claims still need teardown.
-    for (const ptyId of fitClaimsByContents.get(contentsId)?.keys() ?? []) {
-      releaseFitClaim(contentsId, ptyId)
+    for (const key of fitClaimsByContents.get(contentsId)?.keys() ?? []) {
+      releaseFitClaim(contentsId, key)
     }
   }
 
@@ -84,33 +124,85 @@ export function registerTerminalPreviewHandlers(runtime: OrcaRuntimeService): vo
     return perPty
   }
 
+  const subscriptionForRequest = (
+    contentsId: number,
+    ptyId: string,
+    viewRef?: TerminalPreviewViewReference,
+    leaseId?: string
+  ): TerminalPreviewOutputStream | undefined => {
+    const subscription = subscriptionsByContents
+      .get(contentsId)
+      ?.get(requestKey(ptyId, viewRef, leaseId))
+    if (
+      !subscription ||
+      subscription.ptyId !== ptyId ||
+      (viewRef && subscription.viewId !== viewRef.terminalHandle) ||
+      (leaseId && subscription.leaseId !== leaseId)
+    ) {
+      return undefined
+    }
+    return subscription
+  }
+
   ipcMain.handle(
     'terminalPreview:connect',
     async (
       event,
-      args: { ptyId?: unknown; opts?: { scrollbackRows?: unknown } }
+      args: {
+        ptyId?: unknown
+        view?: TerminalPreviewViewCandidate
+        opts?: { scrollbackRows?: unknown; lease?: unknown }
+      }
     ): Promise<TerminalPreviewConnectResult> => {
       if (!isTerminalPreviewRenderer(event.sender) || !isValidPtyId(args?.ptyId)) {
         return { snapshot: null, replay: [] }
       }
       const ptyId = args.ptyId
+      const viewRef = args.view
+        ? (runtime.resolveTerminalPreviewViewReference(args.view) ?? undefined)
+        : undefined
+      if (args.view && !viewRef) {
+        return { snapshot: null, replay: [] }
+      }
+      const leaseId = args.opts?.lease === true ? `${event.sender.id}:${++nextLeaseId}` : undefined
       const perPty = subscriptionsFor(event.sender)
-      perPty.get(ptyId)?.dispose()
+      const key = requestKey(ptyId, viewRef, leaseId)
+      if (leaseId) {
+        for (const existing of perPty.values()) {
+          if (existing.ptyId === ptyId && existing.viewId === viewRef?.terminalHandle) {
+            existing.dispose()
+          }
+        }
+      } else {
+        perPty.get(key)?.dispose()
+      }
 
       const subscription = new TerminalPreviewOutputStream(
         event.sender,
         ptyId,
+        viewRef?.terminalHandle,
+        leaseId,
         runtime.registerRawTerminalViewSubscriber(ptyId),
         removeSubscription
       )
-      const unsubscribeData = runtime.subscribeToTerminalData(ptyId, (data, meta) =>
+      const viewIsCurrent = (): boolean =>
+        !viewRef || runtime.isTerminalPreviewViewReferenceCurrent(viewRef)
+      const unsubscribeData = runtime.subscribeToTerminalData(ptyId, (data, meta) => {
+        if (!viewIsCurrent()) {
+          subscription.dispose()
+          return
+        }
         subscription.append(data, meta)
-      )
+      })
       let previewSize = runtime.getTerminalSize(ptyId)
       // Why: any grid change (dialog fit landing, host reclaim, phone takeover)
       // invalidates bytes parsed at the old width — push a resync so the
       // renderer reconnects and repaints from a snapshot at the new grid.
       const unsubscribeResize = runtime.subscribeToTerminalResize(ptyId, (event) => {
+        if (!viewIsCurrent()) {
+          subscription.dispose()
+          return
+        }
         if (previewSize?.cols === event.cols && previewSize.rows === event.rows) {
           return
         }
@@ -121,7 +213,7 @@ export function registerTerminalPreviewHandlers(runtime: OrcaRuntimeService): vo
         unsubscribeData()
         unsubscribeResize()
       })
-      perPty.set(ptyId, subscription)
+      perPty.set(key, subscription)
 
       const requestedRows = args.opts?.scrollbackRows
       const scrollbackRows =
@@ -143,7 +235,8 @@ export function registerTerminalPreviewHandlers(runtime: OrcaRuntimeService): vo
         subscription.dispose()
         return { snapshot: null, replay: [] }
       }
-      if (subscription.disposed) {
+      if (subscription.disposed || !viewIsCurrent()) {
+        subscription.dispose()
         return { snapshot: null, replay: [] }
       }
       if (!snapshot) {
@@ -158,13 +251,22 @@ export function registerTerminalPreviewHandlers(runtime: OrcaRuntimeService): vo
         // Why: no live writes may outlive this stream and acknowledge bytes against its replacement.
         subscription.pauseForReconnect()
       }
-      return { snapshot, replay, ...(resyncRequired ? { resyncRequired: true } : {}) }
+      return {
+        snapshot,
+        replay,
+        ...(resyncRequired ? { resyncRequired: true } : {}),
+        ...(viewRef ? { viewRef } : {}),
+        ...(leaseId ? { leaseId } : {})
+      }
     }
   )
 
   ipcMain.handle(
     'terminalPreview:input',
-    (event, args: { ptyId?: unknown; data?: unknown }): Promise<boolean> => {
+    (
+      event,
+      args: { ptyId?: unknown; viewRef?: unknown; leaseId?: unknown; data?: unknown }
+    ): Promise<boolean> => {
       if (
         !isTerminalPreviewRenderer(event.sender) ||
         !isValidPtyId(args?.ptyId) ||
@@ -172,13 +274,28 @@ export function registerTerminalPreviewHandlers(runtime: OrcaRuntimeService): vo
       ) {
         return Promise.resolve(false)
       }
+      if (args.viewRef && !currentViewForPty(args.ptyId, args.viewRef)) {
+        return Promise.resolve(false)
+      }
+      if (args.leaseId !== undefined) {
+        if (!validLeaseId(args.leaseId)) {
+          return Promise.resolve(false)
+        }
+        const viewRef = args.viewRef as TerminalPreviewViewReference | undefined
+        if (!subscriptionForRequest(event.sender.id, args.ptyId, viewRef, args.leaseId)) {
+          return Promise.resolve(false)
+        }
+      }
       return runtime.writeTerminalPreviewInput(args.ptyId, args.data)
     }
   )
 
   ipcMain.handle(
     'terminalPreview:ack',
-    (event, args: { ptyId?: unknown; bytes?: unknown }): void => {
+    (
+      event,
+      args: { ptyId?: unknown; viewRef?: unknown; leaseId?: unknown; bytes?: unknown }
+    ): void => {
       if (
         !isTerminalPreviewRenderer(event.sender) ||
         !isValidPtyId(args?.ptyId) ||
@@ -189,7 +306,18 @@ export function registerTerminalPreviewHandlers(runtime: OrcaRuntimeService): vo
       ) {
         return
       }
-      subscriptionsByContents.get(event.sender.id)?.get(args.ptyId)?.acknowledge(args.bytes)
+      if (args.viewRef && !currentViewForPty(args.ptyId, args.viewRef)) {
+        return
+      }
+      if (args.leaseId !== undefined && !validLeaseId(args.leaseId)) {
+        return
+      }
+      subscriptionForRequest(
+        event.sender.id,
+        args.ptyId,
+        args.viewRef as TerminalPreviewViewReference | undefined,
+        args.leaseId
+      )?.acknowledge(args.bytes)
     }
   )
 
@@ -201,7 +329,13 @@ export function registerTerminalPreviewHandlers(runtime: OrcaRuntimeService): vo
     'terminalPreview:fit',
     async (
       event,
-      args: { ptyId?: unknown; cols?: unknown; rows?: unknown }
+      args: {
+        ptyId?: unknown
+        viewRef?: unknown
+        leaseId?: unknown
+        cols?: unknown
+        rows?: unknown
+      }
     ): Promise<{ cols: number; rows: number } | null> => {
       if (
         !isTerminalPreviewRenderer(event.sender) ||
@@ -213,7 +347,19 @@ export function registerTerminalPreviewHandlers(runtime: OrcaRuntimeService): vo
       ) {
         return null
       }
+      if (args.viewRef && !currentViewForPty(args.ptyId, args.viewRef)) {
+        return null
+      }
+      if (args.leaseId !== undefined && !validLeaseId(args.leaseId)) {
+        return null
+      }
       const ptyId = args.ptyId
+      const viewRef = args.viewRef as TerminalPreviewViewReference | undefined
+      const leaseId = args.leaseId as string | undefined
+      if (leaseId && !subscriptionForRequest(event.sender.id, ptyId, viewRef, leaseId)) {
+        return null
+      }
+      const key = requestKey(ptyId, viewRef, leaseId)
       // Why: guarantees the destroyed hook exists even if this claim outlives
       // the current output stream across a resync reconnect.
       subscriptionsFor(event.sender)
@@ -223,8 +369,8 @@ export function registerTerminalPreviewHandlers(runtime: OrcaRuntimeService): vo
         fitClaimsByContents.set(event.sender.id, claimed)
       }
       const claimToken = Symbol('terminal-preview-fit')
-      claimed.set(ptyId, claimToken)
-      const viewerKey = previewViewerKey(event.sender.id)
+      const viewerKey = previewViewerKey(event.sender.id, leaseId ?? viewRef?.terminalHandle)
+      claimed.set(key, { ptyId, viewerKey, token: claimToken })
       try {
         const applied = await runtime.updateRemoteDesktopViewer(
           ptyId,
@@ -233,16 +379,16 @@ export function registerTerminalPreviewHandlers(runtime: OrcaRuntimeService): vo
           args.cols,
           args.rows
         )
-        if (fitClaimsByContents.get(event.sender.id)?.get(ptyId) !== claimToken) {
+        if (fitClaimsByContents.get(event.sender.id)?.get(key)?.token !== claimToken) {
           return null
         }
         if (!applied) {
-          releaseFitClaim(event.sender.id, ptyId)
+          releaseFitClaim(event.sender.id, key)
           return null
         }
       } catch {
-        if (fitClaimsByContents.get(event.sender.id)?.get(ptyId) === claimToken) {
-          releaseFitClaim(event.sender.id, ptyId)
+        if (fitClaimsByContents.get(event.sender.id)?.get(key)?.token === claimToken) {
+          releaseFitClaim(event.sender.id, key)
         }
         return null
       }
@@ -250,11 +396,23 @@ export function registerTerminalPreviewHandlers(runtime: OrcaRuntimeService): vo
     }
   )
 
-  ipcMain.handle('terminalPreview:unsubscribe', (event, args: { ptyId?: unknown }): void => {
-    if (!isTerminalPreviewRenderer(event.sender) || !isValidPtyId(args?.ptyId)) {
-      return
+  ipcMain.handle(
+    'terminalPreview:unsubscribe',
+    (event, args: { ptyId?: unknown; viewRef?: unknown; leaseId?: unknown }): void => {
+      if (!isTerminalPreviewRenderer(event.sender) || !isValidPtyId(args?.ptyId)) {
+        return
+      }
+      if (args.viewRef && !exactViewForPty(args.ptyId, args.viewRef)) {
+        return
+      }
+      if (args.leaseId !== undefined && !validLeaseId(args.leaseId)) {
+        return
+      }
+      const viewRef = args.viewRef as TerminalPreviewViewReference | undefined
+      const leaseId = args.leaseId as string | undefined
+      const key = requestKey(args.ptyId, viewRef, leaseId)
+      subscriptionForRequest(event.sender.id, args.ptyId, viewRef, leaseId)?.dispose()
+      releaseFitClaim(event.sender.id, key)
     }
-    subscriptionsByContents.get(event.sender.id)?.get(args.ptyId)?.dispose()
-    releaseFitClaim(event.sender.id, args.ptyId)
-  })
+  )
 }

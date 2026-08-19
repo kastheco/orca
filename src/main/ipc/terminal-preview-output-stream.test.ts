@@ -11,6 +11,8 @@ function makeStream(): TerminalPreviewOutputStream {
   return new TerminalPreviewOutputStream(
     contents,
     'p1',
+    undefined,
+    undefined,
     () => undefined,
     () => undefined
   )

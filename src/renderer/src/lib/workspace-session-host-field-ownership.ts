@@ -4,6 +4,7 @@ export type WorkspaceSessionFieldOwnership =
   | 'global'
   | 'hostPrivate'
   | 'worktreeKeyed'
+  | 'workspaceKeyed'
   | 'worktreeArray'
   | 'tabKeyed'
   | 'browserWorkspaceKeyed'
@@ -33,6 +34,7 @@ export const WORKSPACE_SESSION_FIELD_OWNERSHIP = {
   activeGroupIdByWorktree: 'worktreeKeyed',
   lastVisitedAtByWorktreeId: 'worktreeKeyed',
   defaultTerminalTabsAppliedByWorktreeId: 'worktreeKeyed',
+  laneDashboardChildOrderByWorkspaceKey: 'workspaceKeyed',
   activeWorkspaceKey: 'global',
   activeWorktreeIdsOnShutdown: 'worktreeArray',
   terminalLayoutsByTabId: 'tabKeyed',

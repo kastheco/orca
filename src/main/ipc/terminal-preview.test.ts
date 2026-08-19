@@ -57,6 +57,11 @@ function makeRuntime() {
       return unsubscribeResize
     }),
     registerRawTerminalViewSubscriber: vi.fn(() => releaseRawView),
+    resolveTerminalPreviewViewReference: vi.fn((candidate) => ({
+      ...candidate,
+      terminalHandle: 'term-current'
+    })),
+    isTerminalPreviewViewReferenceCurrent: vi.fn(() => true),
     writeTerminalPreviewInput: vi.fn(async () => true),
     updateRemoteDesktopViewer: vi.fn(async () => true),
     unregisterRemoteDesktopViewer: vi.fn(async () => true),
@@ -573,5 +578,221 @@ describe('registerTerminalPreviewHandlers', () => {
       })
     ).resolves.toBe(false)
     expect(runtime.writeTerminalPreviewInput).toHaveBeenCalledTimes(1)
+  })
+
+  it('fences attach and input with the resolved terminal view handle', async () => {
+    const runtime = makeRuntime()
+    registerTerminalPreviewHandlers(runtime as never)
+    const sender = makeSender()
+    const view = {
+      ptyId: 'p1',
+      paneKey: 'tab:leaf',
+      worktreeId: 'wt-1',
+      executionHostId: 'local'
+    }
+    const connection = (await handlers.get('terminalPreview:connect')!(eventFor(sender), {
+      ptyId: 'p1',
+      view
+    })) as { viewRef: typeof view & { terminalHandle: string }; leaseId: string }
+
+    expect(connection.viewRef).toEqual({ ...view, terminalHandle: 'term-current' })
+    runtime.isTerminalPreviewViewReferenceCurrent.mockReturnValue(false)
+    await expect(
+      handlers.get('terminalPreview:input')!(eventFor(sender), {
+        ptyId: 'p1',
+        viewRef: connection.viewRef,
+        data: 'wrong-process'
+      })
+    ).resolves.toBe(false)
+    expect(runtime.writeTerminalPreviewInput).not.toHaveBeenCalled()
+  })
+
+  it('stops a handle-bound stream when its terminal incarnation is replaced', async () => {
+    vi.useFakeTimers()
+    const runtime = makeRuntime()
+    registerTerminalPreviewHandlers(runtime as never)
+    const sender = makeSender()
+    const view = {
+      ptyId: 'p1',
+      paneKey: 'tab:leaf',
+      worktreeId: 'wt-1',
+      executionHostId: 'local'
+    }
+    await handlers.get('terminalPreview:connect')!(eventFor(sender), { ptyId: 'p1', view })
+
+    runtime.isTerminalPreviewViewReferenceCurrent.mockReturnValue(false)
+    runtime.listeners[0]!('new incarnation output')
+    await vi.advanceTimersByTimeAsync(5)
+
+    expect(sender.send).not.toHaveBeenCalled()
+    expect(runtime.unsubscribe).toHaveBeenCalledOnce()
+    expect(runtime.releaseRawView).toHaveBeenCalledOnce()
+  })
+
+  it('rejects a snapshot captured after the resolved view was replaced', async () => {
+    const runtime = makeRuntime()
+    let resolveSnapshot!: (snapshot: {
+      data: string
+      cols: number
+      rows: number
+      seq: number
+    }) => void
+    runtime.serializeTerminalBuffer.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveSnapshot = resolve
+      })
+    )
+    registerTerminalPreviewHandlers(runtime as never)
+    const sender = makeSender()
+    const result = handlers.get('terminalPreview:connect')!(eventFor(sender), {
+      ptyId: 'p1',
+      view: {
+        ptyId: 'p1',
+        paneKey: 'tab:leaf',
+        worktreeId: 'wt-1',
+        executionHostId: 'local'
+      }
+    }) as Promise<unknown>
+
+    runtime.isTerminalPreviewViewReferenceCurrent.mockReturnValue(false)
+    resolveSnapshot({ data: 'replacement screen', cols: 80, rows: 20, seq: 6 })
+
+    await expect(result).resolves.toEqual({ snapshot: null, replay: [] })
+    expect(runtime.unsubscribe).toHaveBeenCalledOnce()
+    expect(runtime.releaseRawView).toHaveBeenCalledOnce()
+  })
+
+  it('does not let an old lease acknowledge its replacement stream', async () => {
+    const runtime = makeRuntime()
+    registerTerminalPreviewHandlers(runtime as never)
+    const sender = makeSender()
+    const first = (await handlers.get('terminalPreview:connect')!(eventFor(sender), {
+      ptyId: 'p1',
+      opts: { lease: true }
+    })) as { leaseId: string }
+    const second = (await handlers.get('terminalPreview:connect')!(eventFor(sender), {
+      ptyId: 'p1',
+      opts: { lease: true }
+    })) as { leaseId: string }
+    const chunk = 'x'.repeat(64 * 1024)
+    for (let index = 0; index < 9; index += 1) {
+      runtime.listeners[1]!(chunk)
+    }
+    expect(sender.send).toHaveBeenCalledTimes(8)
+
+    handlers.get('terminalPreview:ack')!(eventFor(sender), {
+      ptyId: 'p1',
+      leaseId: first.leaseId,
+      bytes: 64 * 1024
+    })
+    expect(sender.send).toHaveBeenCalledTimes(8)
+
+    handlers.get('terminalPreview:ack')!(eventFor(sender), {
+      ptyId: 'p1',
+      leaseId: second.leaseId,
+      bytes: 64 * 1024
+    })
+    expect(sender.send).toHaveBeenCalledTimes(9)
+  })
+
+  it('lets an exact stale view idempotently release only its own resources', async () => {
+    const runtime = makeRuntime()
+    runtime.resolveTerminalPreviewViewReference
+      .mockImplementationOnce((candidate) => ({ ...candidate, terminalHandle: 'term-old' }))
+      .mockImplementationOnce((candidate) => ({ ...candidate, terminalHandle: 'term-new' }))
+    registerTerminalPreviewHandlers(runtime as never)
+    const sender = makeSender()
+    const view = {
+      ptyId: 'p1',
+      paneKey: 'tab:leaf',
+      worktreeId: 'wt-1',
+      executionHostId: 'local'
+    }
+    const connection = (await handlers.get('terminalPreview:connect')!(eventFor(sender), {
+      ptyId: 'p1',
+      view,
+      opts: { lease: true }
+    })) as { viewRef: typeof view & { terminalHandle: string }; leaseId: string }
+    await handlers.get('terminalPreview:fit')!(eventFor(sender), {
+      ptyId: 'p1',
+      viewRef: connection.viewRef,
+      leaseId: connection.leaseId,
+      cols: 100,
+      rows: 30
+    })
+    const replacement = (await handlers.get('terminalPreview:connect')!(eventFor(sender), {
+      ptyId: 'p1',
+      view,
+      opts: { lease: true }
+    })) as { viewRef: typeof view & { terminalHandle: string }; leaseId: string }
+    await handlers.get('terminalPreview:fit')!(eventFor(sender), {
+      ptyId: 'p1',
+      viewRef: replacement.viewRef,
+      leaseId: replacement.leaseId,
+      cols: 120,
+      rows: 40
+    })
+    runtime.isTerminalPreviewViewReferenceCurrent.mockReturnValue(false)
+
+    handlers.get('terminalPreview:unsubscribe')!(eventFor(sender), {
+      ptyId: 'p1',
+      viewRef: connection.viewRef,
+      leaseId: connection.leaseId
+    })
+    handlers.get('terminalPreview:unsubscribe')!(eventFor(sender), {
+      ptyId: 'p1',
+      viewRef: connection.viewRef,
+      leaseId: connection.leaseId
+    })
+
+    expect(runtime.unsubscribe).toHaveBeenCalledOnce()
+    expect(runtime.releaseRawView).toHaveBeenCalledOnce()
+    expect(runtime.unregisterRemoteDesktopViewer).toHaveBeenCalledOnce()
+    expect(runtime.unregisterRemoteDesktopViewer).toHaveBeenCalledWith(
+      'p1',
+      `dashboard-popout:1:${connection.leaseId}`
+    )
+    expect(runtime.unregisterRemoteDesktopViewer).not.toHaveBeenCalledWith(
+      'p1',
+      `dashboard-popout:1:${replacement.leaseId}`
+    )
+  })
+
+  it('rejects every mutation when the view handle is bound to another pty', async () => {
+    const runtime = makeRuntime()
+    registerTerminalPreviewHandlers(runtime as never)
+    const sender = makeSender()
+    const view = {
+      ptyId: 'p1',
+      paneKey: 'tab:leaf',
+      worktreeId: 'wt-1',
+      executionHostId: 'local'
+    }
+    const connection = (await handlers.get('terminalPreview:connect')!(eventFor(sender), {
+      ptyId: 'p1',
+      view
+    })) as { viewRef: typeof view & { terminalHandle: string } }
+    const wrongPty = { ptyId: 'p2', viewRef: connection.viewRef }
+
+    await expect(
+      handlers.get('terminalPreview:input')!(eventFor(sender), {
+        ...wrongPty,
+        data: 'x'
+      })
+    ).resolves.toBe(false)
+    await expect(
+      handlers.get('terminalPreview:fit')!(eventFor(sender), {
+        ...wrongPty,
+        cols: 80,
+        rows: 24
+      })
+    ).resolves.toBeNull()
+    handlers.get('terminalPreview:ack')!(eventFor(sender), { ...wrongPty, bytes: 1 })
+    handlers.get('terminalPreview:unsubscribe')!(eventFor(sender), wrongPty)
+
+    expect(runtime.writeTerminalPreviewInput).not.toHaveBeenCalled()
+    expect(runtime.updateRemoteDesktopViewer).not.toHaveBeenCalled()
+    expect(runtime.unregisterRemoteDesktopViewer).not.toHaveBeenCalled()
+    expect(runtime.releaseRawView).not.toHaveBeenCalled()
   })
 })

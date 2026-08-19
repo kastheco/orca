@@ -1,4 +1,5 @@
 import type { WorkspaceSessionState } from '../../../shared/workspace-session-state-types'
+import { parseWorkspaceKey } from '../../../shared/workspace-scope'
 import { LOCAL_EXECUTION_HOST_ID, type ExecutionHostId } from '../../../shared/execution-host'
 import {
   GLOBAL_WORKSPACE_SESSION_FIELDS,
@@ -158,6 +159,19 @@ export function splitWorkspaceSessionByHost(
         break
       case 'worktreeKeyed':
         assignWorktreeKeyed(slices, template, field, value, ctx)
+        break
+      case 'workspaceKeyed':
+        assignKeyedByResolvedWorktree(
+          slices,
+          template,
+          field,
+          value,
+          (workspaceKey) => {
+            const scope = parseWorkspaceKey(workspaceKey)
+            return scope?.type === 'worktree' ? scope.worktreeId : workspaceKey
+          },
+          ctx
+        )
         break
       case 'worktreeArray': {
         if (!Array.isArray(value)) {

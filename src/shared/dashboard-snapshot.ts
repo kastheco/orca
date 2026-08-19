@@ -2,6 +2,7 @@ import type { AgentType } from './agent-status-types'
 import type { ExecutionHostId } from './execution-host'
 import type { RepoIcon } from './repo-icon'
 import type { TuiAgent } from './tui-agent'
+import type { TerminalPreviewViewCandidate } from './terminal-preview'
 
 /**
  * Serializable contract for the pop-out agent dashboard. The main renderer owns
@@ -142,6 +143,8 @@ export type DashboardCard = {
    *  the main renderer owns the store these derive from, so they ride the
    *  snapshot to reach the pop-out. */
   terminalInput?: DashboardCardTerminalInput
+  /** Stable surface identity used by attach-only previews. Optional for mixed-version clients. */
+  terminalView?: TerminalPreviewViewCandidate
 }
 
 /**

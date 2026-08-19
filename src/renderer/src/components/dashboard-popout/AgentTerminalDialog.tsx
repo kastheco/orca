@@ -76,6 +76,7 @@ function AgentTerminalFrame({
         <AgentTerminalPreview
           ptyId={card.ptyId}
           terminalInput={card.terminalInput ?? null}
+          terminalView={card.terminalView}
           className={previewClassName}
         />
       ) : (

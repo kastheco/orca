@@ -277,7 +277,7 @@ export function activateAndRevealWorkspace(
   if (workspaceScope?.type === 'folder') {
     return activateAndRevealFolderWorkspace(workspaceScope.folderWorkspaceId, opts)
   }
-  return activateAndRevealWorktree(workspaceId, opts)
+  return activateAndRevealWorktree(workspaceScope?.worktreeId ?? workspaceId, opts)
 }
 
 // Why: break the import cycle — nav-history slice (under @/store) can't import activation directly, so register the activator here.

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+/* eslint-disable max-lines -- Why: the preview lifecycle cases share one renderer and mocked transport setup, including passive lane and stale-incarnation coverage. */
 
 import '@testing-library/jest-dom/vitest'
 import { act, cleanup, render, waitFor } from '@testing-library/react'
@@ -861,7 +862,7 @@ describe('AgentTerminalPreview', () => {
     view.rerender(<AgentTerminalPreview ptyId="pty-live" />)
 
     await waitFor(() => expect(terminalHarness.instances).toHaveLength(1))
-    expect(connect).toHaveBeenLastCalledWith('pty-live', { scrollbackRows: 24 })
+    expect(connect).toHaveBeenLastCalledWith('pty-live', { scrollbackRows: 24, lease: true })
     expect(view.queryByText(/No live terminal/)).not.toBeInTheDocument()
   })
 
@@ -891,6 +892,72 @@ describe('AgentTerminalPreview', () => {
     await vi.waitFor(() => expect(connect).toHaveBeenCalledTimes(2))
     await vi.advanceTimersByTimeAsync(400)
     expect(fit).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a passive preview fenced until its view reference resolves', async () => {
+    vi.useFakeTimers()
+    let resolveConnect!: (value: {
+      snapshot: { data: string; cols: number; rows: number; seq: number }
+      replay: never[]
+      viewRef: {
+        ptyId: string
+        paneKey: string
+        worktreeId: string
+        executionHostId: 'local'
+        terminalHandle: string
+      }
+      leaseId: string
+    }) => void
+    connect.mockReturnValueOnce(new Promise((resolve) => (resolveConnect = resolve)))
+    const terminalView = {
+      ptyId: 'pty-1',
+      paneKey: 'tab:leaf',
+      worktreeId: 'wt-1',
+      executionHostId: 'local' as const
+    }
+    const view = render(<AgentTerminalPreview ptyId="pty-1" terminalView={terminalView} passive />)
+    const host = view.container.querySelector<HTMLElement>('.origin-bottom-left')!
+
+    act(() => {
+      emitData?.({
+        type: 'data',
+        ptyId: 'pty-1',
+        viewId: 'replacement',
+        data: 'new process',
+        bytes: 11
+      })
+      host.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+    })
+    await vi.advanceTimersByTimeAsync(200)
+    expect(fit).not.toHaveBeenCalled()
+    expect(ack).not.toHaveBeenCalled()
+    expect(input).not.toHaveBeenCalled()
+
+    await act(async () => {
+      resolveConnect({
+        snapshot: { data: '', cols: 80, rows: 24, seq: 1 },
+        replay: [],
+        viewRef: { ...terminalView, terminalHandle: 'current' },
+        leaseId: 'current-lease'
+      })
+    })
+    const box = host.parentElement!
+    Object.defineProperty(box, 'clientWidth', { configurable: true, value: 900 })
+    Object.defineProperty(box, 'clientHeight', { configurable: true, value: 480 })
+    const terminalScreen = document.createElement('div')
+    terminalScreen.className = 'xterm-screen'
+    Object.defineProperty(terminalScreen, 'offsetWidth', { configurable: true, value: 800 })
+    Object.defineProperty(terminalScreen, 'offsetHeight', { configurable: true, value: 384 })
+    host.appendChild(terminalScreen)
+    act(() => host.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })))
+    await vi.advanceTimersByTimeAsync(200)
+    expect(fit).toHaveBeenCalledWith(
+      'pty-1',
+      expect.any(Number),
+      expect.any(Number),
+      expect.objectContaining({ terminalHandle: 'current' }),
+      'current-lease'
+    )
   })
 
   it('delays repeated capture after an overflow and cancels the retry on unmount', async () => {

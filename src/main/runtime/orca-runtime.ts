@@ -12600,6 +12600,65 @@ export class OrcaRuntimeService {
     return this.serializeTerminalBufferFromAvailableState(ptyId, opts)
   }
 
+  resolveTerminalPreviewViewReference(candidate: {
+    ptyId: string
+    paneKey: string
+    worktreeId: string
+    executionHostId: ExecutionHostId
+  }): (typeof candidate & { terminalHandle: string }) | null {
+    if (this.graphStatus !== 'ready') {
+      return null
+    }
+    const parsed = parsePaneKey(candidate.paneKey)
+    const pty = this.ptysById.get(candidate.ptyId)
+    const leaf = parsed ? this.leaves.get(this.getLeafKey(parsed.tabId, parsed.leafId)) : null
+    const executionHostId = this.getPtyExecutionHostMetadata(candidate.ptyId).executionHostId
+    if (
+      !parsed ||
+      !pty?.connected ||
+      !pty.incarnationId ||
+      pty.tabId !== parsed.tabId ||
+      pty.paneKey !== candidate.paneKey ||
+      !runtimeWorktreeIdsEqual(pty.worktreeId, candidate.worktreeId) ||
+      !leaf ||
+      leaf.ptyId !== candidate.ptyId ||
+      !runtimeWorktreeIdsEqual(leaf.worktreeId, candidate.worktreeId) ||
+      executionHostId !== candidate.executionHostId
+    ) {
+      return null
+    }
+    return { ...candidate, terminalHandle: this.issuePtyHandle(pty) }
+  }
+
+  isTerminalPreviewViewReferenceCurrent(reference: {
+    ptyId: string
+    paneKey: string
+    worktreeId: string
+    executionHostId: ExecutionHostId
+    terminalHandle: string
+  }): boolean {
+    const parsed = parsePaneKey(reference.paneKey)
+    if (!parsed) {
+      return false
+    }
+    const pty = this.ptysById.get(reference.ptyId)
+    if (!pty?.incarnationId) {
+      return false
+    }
+    return (
+      this.hasExactTerminalSurfaceIdentity({
+        worktreeId: reference.worktreeId,
+        tabId: parsed.tabId,
+        leafId: parsed.leafId,
+        ptyId: reference.ptyId,
+        terminalHandle: reference.terminalHandle,
+        incarnationId: pty.incarnationId
+      }) &&
+      this.getPtyExecutionHostMetadata(reference.ptyId).executionHostId ===
+        reference.executionHostId
+    )
+  }
+
   async serializeAuthoritativeTerminalBuffer(
     ptyId: string,
     opts: { scrollbackRows?: number } = {}
