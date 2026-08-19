@@ -66,16 +66,21 @@ export function getDevInstanceIdentity(
   env: NodeJS.ProcessEnv = process.env
 ): DevInstanceIdentity {
   if (!isDev) {
+    // Why: downstream/local packages can coexist with Orca under a distinct
+    // desktop identity while retaining the same runtime implementation.
+    const packagedAppName = cleanEnvValue(env.ORCA_PACKAGED_APP_NAME) ?? BASE_APP_NAME
+    const packagedAppUserModelId =
+      cleanEnvValue(env.ORCA_PACKAGED_APP_USER_MODEL_ID) ?? BASE_APP_USER_MODEL_ID
     return {
-      name: BASE_APP_NAME,
-      appName: BASE_APP_NAME,
+      name: packagedAppName,
+      appName: packagedAppName,
       isDev: false,
       devLabel: null,
       devBranch: null,
       devWorktreeName: null,
       devRepoRoot: null,
       dockBadgeLabel: null,
-      appUserModelId: BASE_APP_USER_MODEL_ID
+      appUserModelId: packagedAppUserModelId
     }
   }
 

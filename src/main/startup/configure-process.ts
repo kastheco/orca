@@ -172,6 +172,12 @@ export function configureDevUserDataPath(isDev: boolean): void {
   }
 
   if (!isDev) {
+    const packagedOverrideUserDataPath = process.env.ORCA_PACKAGED_USER_DATA_PATH
+    if (packagedOverrideUserDataPath) {
+      // Why: a separately packaged downstream/local build needs a distinct
+      // profile so it can coexist with the installed Orca application.
+      app.setPath('userData', packagedOverrideUserDataPath)
+    }
     return
   }
   const overrideUserDataPath = process.env.ORCA_DEV_USER_DATA_PATH

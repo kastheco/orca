@@ -269,6 +269,21 @@ describe('configureDevUserDataPath', () => {
     expect(app.setPath).toHaveBeenCalledWith('userData', join('/tmp/app-data', 'orca-dev'))
   })
 
+  it('allows a separately packaged downstream app to select isolated userData', async () => {
+    const { app } = await import('electron')
+    const { configureDevUserDataPath } = await import('./configure-process')
+    const originalOverride = process.env.ORCA_PACKAGED_USER_DATA_PATH
+    process.env.ORCA_PACKAGED_USER_DATA_PATH = '/tmp/orca-custom'
+
+    try {
+      configureDevUserDataPath(false)
+    } finally {
+      restoreEnv('ORCA_PACKAGED_USER_DATA_PATH', originalOverride)
+    }
+
+    expect(app.setPath).toHaveBeenCalledWith('userData', '/tmp/orca-custom')
+  })
+
   it('leaves packaged runs on the default userData path', async () => {
     const { app } = await import('electron')
     const { configureDevUserDataPath } = await import('./configure-process')

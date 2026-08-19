@@ -13,6 +13,22 @@ describe('dev-instance-identity', () => {
     })
   })
 
+  it('allows a separately packaged downstream app to keep its own identity', () => {
+    expect(
+      getDevInstanceIdentity(false, {
+        ORCA_PACKAGED_APP_NAME: 'Orca Custom',
+        ORCA_PACKAGED_APP_USER_MODEL_ID: 'dev.kas.orca-custom'
+      })
+    ).toMatchObject({
+      name: 'Orca Custom',
+      appName: 'Orca Custom',
+      isDev: false,
+      devLabel: null,
+      dockBadgeLabel: null,
+      appUserModelId: 'dev.kas.orca-custom'
+    })
+  })
+
   it('pins a stable dev appName across branches so the safeStorage key does not churn', () => {
     const a = getDevInstanceIdentity(true, { ORCA_DEV_BRANCH: 'feature/a' })
     const b = getDevInstanceIdentity(true, { ORCA_DEV_BRANCH: 'feature/b' })
