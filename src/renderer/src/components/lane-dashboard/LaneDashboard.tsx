@@ -206,7 +206,7 @@ export function LaneDashboard({
           return (
             <article
               key={key}
-              className="flex min-h-0 w-[min(78vw,680px)] min-w-[420px] shrink-0 snap-start flex-col overflow-hidden rounded-lg border border-border bg-card"
+              className="flex min-h-0 w-[min(90vw,960px)] min-w-[640px] shrink-0 snap-start flex-col overflow-hidden rounded-lg border border-border bg-card"
               data-lane-workspace-key={key}
             >
               <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-2.5">

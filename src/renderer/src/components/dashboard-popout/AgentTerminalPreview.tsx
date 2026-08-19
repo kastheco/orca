@@ -40,6 +40,10 @@ const FALLBACK_ROWS = 24
 const RESYNC_RETRY_DELAY_MS = 150
 const ATTACH_RETRY_MIN_DELAY_MS = 400
 const ATTACH_RETRY_MAX_DELAY_MS = 5_000
+// Why: codex and friends rewrap their whole TUI below ~80 columns, so a narrow
+// lane card claims 80 anyway and scales the frame down rather than making the
+// agent reflow into something unreadable.
+const LANE_MIN_CLAIM_COLS = 80
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
@@ -188,7 +192,8 @@ export function AgentTerminalPreview({
       container,
       getTerminal: () => terminal,
       getViewRef: requiresViewReference ? () => viewRef : undefined,
-      getLeaseId: () => leaseId
+      getLeaseId: () => leaseId,
+      ...(passive ? { minCols: LANE_MIN_CLAIM_COLS } : {})
     })
     // Why passive lanes claim too: a preview that never claims renders the pane's
     // real grid CSS-scaled into a narrow card, illegible at a full-width pane's

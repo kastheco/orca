@@ -901,8 +901,8 @@ describe('AgentTerminalPreview', () => {
 
     const host = view.container.querySelector<HTMLElement>('.origin-bottom-left')!
     const box = host.parentElement!
-    // A lane card: the pane's 80x24 grid would scale to a quarter of this width.
-    Object.defineProperty(box, 'clientWidth', { configurable: true, value: 480 })
+    // A lane card: the pane's own grid would otherwise render scaled into it.
+    Object.defineProperty(box, 'clientWidth', { configurable: true, value: 900 })
     Object.defineProperty(box, 'clientHeight', { configurable: true, value: 320 })
     const screen = document.createElement('div')
     screen.className = 'xterm-screen'
@@ -911,7 +911,7 @@ describe('AgentTerminalPreview', () => {
     host.appendChild(screen)
 
     await vi.advanceTimersByTimeAsync(200)
-    expect(fit).toHaveBeenCalledWith('pty-1', 48, 20)
+    expect(fit).toHaveBeenCalledWith('pty-1', 90, 20)
   })
 
   it('keeps a passive preview fenced until its view reference resolves', async () => {

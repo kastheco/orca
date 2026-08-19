@@ -46,6 +46,66 @@ describe('createPreviewGridClaim', () => {
     claim.dispose()
   })
 
+  it('measures the cell from the render service, not the lagging frame', async () => {
+    vi.useFakeTimers()
+    const fit = vi.fn(async (_ptyId: string, cols: number, rows: number) => ({ cols, rows }))
+    Object.assign(window, { api: { terminalPreview: { fit } } })
+    const box = document.createElement('div')
+    const container = document.createElement('div')
+    const screen = document.createElement('div')
+    screen.className = 'xterm-screen'
+    box.appendChild(container)
+    container.appendChild(screen)
+    dimension(box, 'clientWidth', 900)
+    dimension(box, 'clientHeight', 480)
+    // The frame still shows the pre-resize 200-col grid; the cell is 10x16.
+    dimension(screen, 'offsetWidth', 2000)
+    dimension(screen, 'offsetHeight', 384)
+    const claim = createPreviewGridClaim({
+      ptyId: 'pty-1',
+      container,
+      getTerminal: () =>
+        ({
+          cols: 50,
+          rows: 24,
+          _core: { _renderService: { dimensions: { css: { cell: { width: 10, height: 16 } } } } }
+        }) as never
+    })
+
+    claim.schedule()
+    await vi.advanceTimersByTimeAsync(200)
+    expect(fit).toHaveBeenCalledWith('pty-1', 90, 30)
+    claim.dispose()
+  })
+
+  it("never claims below a lane preview's column floor", async () => {
+    vi.useFakeTimers()
+    const fit = vi.fn(async (_ptyId: string, cols: number, rows: number) => ({ cols, rows }))
+    Object.assign(window, { api: { terminalPreview: { fit } } })
+    const box = document.createElement('div')
+    const container = document.createElement('div')
+    const screen = document.createElement('div')
+    screen.className = 'xterm-screen'
+    box.appendChild(container)
+    container.appendChild(screen)
+    // A narrow card holds 40 columns; the agent's TUI needs 80.
+    dimension(box, 'clientWidth', 400)
+    dimension(box, 'clientHeight', 480)
+    dimension(screen, 'offsetWidth', 800)
+    dimension(screen, 'offsetHeight', 384)
+    const claim = createPreviewGridClaim({
+      ptyId: 'pty-1',
+      container,
+      getTerminal: () => ({ cols: 80, rows: 24 }) as never,
+      minCols: 80
+    })
+
+    claim.schedule()
+    await vi.advanceTimersByTimeAsync(200)
+    expect(fit).toHaveBeenCalledWith('pty-1', 80, 30)
+    claim.dispose()
+  })
+
   it('coalesces a continuous resize burst into one settled fit request', async () => {
     vi.useFakeTimers()
     const fit = vi.fn(async (_ptyId: string, cols: number, rows: number) => ({ cols, rows }))

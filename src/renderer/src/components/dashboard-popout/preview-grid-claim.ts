@@ -1,5 +1,6 @@
 import type { Terminal } from '@xterm/xterm'
 import type { TerminalPreviewViewReference } from '../../../../shared/terminal-preview'
+import { measurePreviewTerminalCellSize } from './preview-terminal-cell-size'
 
 const FIT_REQUEST_DEBOUNCE_MS = 200
 // Mirror the runtime's clampTerminalViewport so a request always matches what lands.
@@ -27,6 +28,9 @@ export function createPreviewGridClaim(args: {
   getTerminal: () => Terminal | null
   getViewRef?: () => TerminalPreviewViewReference | undefined
   getLeaseId?: () => string | undefined
+  /** Floor for the claimed grid — a lane keeps the agent's TUI above the width
+   *  it wraps at, and lets the frame scale down instead of rewrapping. */
+  minCols?: number
 }): { schedule: () => void; dispose: () => void } {
   let lastRequestedFit: string | null = null
   let timer: ReturnType<typeof setTimeout> | null = null
@@ -47,22 +51,14 @@ export function createPreviewGridClaim(args: {
     if (!screen || !box) {
       return
     }
-    // offsetWidth/Height are layout dims, unaffected by the scale transform.
-    const cellWidth = screen.offsetWidth / Math.max(1, terminal.cols)
-    const cellHeight = screen.offsetHeight / Math.max(1, terminal.rows)
-    if (
-      !Number.isFinite(cellWidth) ||
-      !Number.isFinite(cellHeight) ||
-      cellWidth <= 0 ||
-      cellHeight <= 0 ||
-      box.clientWidth <= 0 ||
-      box.clientHeight <= 0
-    ) {
+    const cell = measurePreviewTerminalCellSize(terminal, screen)
+    if (!cell || box.clientWidth <= 0 || box.clientHeight <= 0) {
       return
     }
-    const cols = clampGridAxis(Math.floor(box.clientWidth / cellWidth), FIT_MIN_COLS, FIT_MAX_COLS)
+    const minCols = clampGridAxis(args.minCols ?? FIT_MIN_COLS, FIT_MIN_COLS, FIT_MAX_COLS)
+    const cols = clampGridAxis(Math.floor(box.clientWidth / cell.width), minCols, FIT_MAX_COLS)
     const rows = clampGridAxis(
-      Math.floor(box.clientHeight / cellHeight),
+      Math.floor(box.clientHeight / cell.height),
       FIT_MIN_ROWS,
       FIT_MAX_ROWS
     )
