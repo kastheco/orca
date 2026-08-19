@@ -894,6 +894,26 @@ describe('AgentTerminalPreview', () => {
     expect(fit).toHaveBeenCalledTimes(1)
   })
 
+  it('claims a card-sized grid for a passive lane without any interaction', async () => {
+    vi.useFakeTimers()
+    const view = render(<AgentTerminalPreview ptyId="pty-1" passive />)
+    await vi.waitFor(() => expect(terminalHarness.instances).toHaveLength(1))
+
+    const host = view.container.querySelector<HTMLElement>('.origin-bottom-left')!
+    const box = host.parentElement!
+    // A lane card: the pane's 80x24 grid would scale to a quarter of this width.
+    Object.defineProperty(box, 'clientWidth', { configurable: true, value: 480 })
+    Object.defineProperty(box, 'clientHeight', { configurable: true, value: 320 })
+    const screen = document.createElement('div')
+    screen.className = 'xterm-screen'
+    Object.defineProperty(screen, 'offsetWidth', { configurable: true, value: 800 })
+    Object.defineProperty(screen, 'offsetHeight', { configurable: true, value: 384 })
+    host.appendChild(screen)
+
+    await vi.advanceTimersByTimeAsync(200)
+    expect(fit).toHaveBeenCalledWith('pty-1', 48, 20)
+  })
+
   it('keeps a passive preview fenced until its view reference resolves', async () => {
     vi.useFakeTimers()
     let resolveConnect!: (value: {

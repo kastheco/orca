@@ -47,10 +47,10 @@ function clamp(value: number, min: number, max: number): number {
 
 /**
  * Live interactive view of an agent's terminal, streaming from the main
- * process's per-PTY headless emulator. On open it claims the PTY grid for the
- * dialog's own box (see createPreviewGridClaim), so the terminal renders
- * properly sized rather than scaled. The terminal itself is always created at
- * the PTY's REAL cols/rows — serialized ANSI replayed into different
+ * process's per-PTY headless emulator. On open it claims the PTY grid for its
+ * own box (see createPreviewGridClaim) — lane previews included — so the
+ * terminal renders properly sized rather than scaled. The terminal itself is
+ * always created at the PTY's REAL cols/rows — serialized ANSI replayed into different
  * dimensions rewraps into garbage — and when someone else owns the grid (a
  * phone, a host reclaim) the oversized frame is scaled down to fit and
  * anchored so the cursor stays visible. Keystrokes pass through to the PTY;
@@ -67,7 +67,7 @@ export function AgentTerminalPreview({
   /** Host-input facts relayed with the card; null routes bytes by client OS. */
   terminalInput?: DashboardCardTerminalInput | null
   terminalView?: TerminalPreviewViewCandidate
-  /** Lane previews attach without taking focus or viewport ownership. */
+  /** Lane previews attach without taking focus; they still claim their grid. */
   passive?: boolean
   className?: string
 }): React.JSX.Element {
@@ -121,7 +121,6 @@ export function AgentTerminalPreview({
     let disposed = false
     let viewRef: TerminalPreviewViewReference | undefined
     let leaseId: string | undefined
-    let viewportActive = !passive
     let terminal: Terminal | null = null
     let offData: (() => void) | null = null
     let userInputDisposable: { dispose: () => void } | null = null
@@ -189,15 +188,16 @@ export function AgentTerminalPreview({
       container,
       getTerminal: () => terminal,
       getViewRef: requiresViewReference ? () => viewRef : undefined,
-      getLeaseId: () => leaseId,
-      isActive: () => viewportActive
+      getLeaseId: () => leaseId
     })
-    const activateViewport = (): void => {
-      viewportActive = true
+    // Why passive lanes claim too: a preview that never claims renders the pane's
+    // real grid CSS-scaled into a narrow card, illegible at a full-width pane's
+    // cols. `passive` withholds focus, not the size negotiation.
+    const reclaimGrid = (): void => {
       gridClaim.schedule()
     }
-    container.addEventListener('focusin', activateViewport)
-    container.addEventListener('pointerdown', activateViewport)
+    container.addEventListener('focusin', reclaimGrid)
+    container.addEventListener('pointerdown', reclaimGrid)
     // Box growth/shrink (window resize) changes the reachable grid.
     const boxResizeObserver =
       typeof ResizeObserver === 'undefined'
@@ -330,7 +330,7 @@ export function AgentTerminalPreview({
         if (requiresViewReference && !viewRef) {
           return
         }
-        activateViewport()
+        reclaimGrid()
         const inputRequest =
           viewRef || leaseId
             ? window.api.terminalPreview.input(ptyId, data, viewRef, leaseId)
@@ -518,8 +518,8 @@ export function AgentTerminalPreview({
         clearTimeout(attachRetryTimer)
       }
       gridClaim.dispose()
-      container.removeEventListener('focusin', activateViewport)
-      container.removeEventListener('pointerdown', activateViewport)
+      container.removeEventListener('focusin', reclaimGrid)
+      container.removeEventListener('pointerdown', reclaimGrid)
       boxResizeObserver?.disconnect()
       disposeAppMenuClipboard()
       offData?.()

@@ -27,7 +27,6 @@ export function createPreviewGridClaim(args: {
   getTerminal: () => Terminal | null
   getViewRef?: () => TerminalPreviewViewReference | undefined
   getLeaseId?: () => string | undefined
-  isActive?: () => boolean
 }): { schedule: () => void; dispose: () => void } {
   let lastRequestedFit: string | null = null
   let timer: ReturnType<typeof setTimeout> | null = null
@@ -35,7 +34,7 @@ export function createPreviewGridClaim(args: {
 
   const request = (): void => {
     const terminal = args.getTerminal()
-    if (disposed || !terminal || args.isActive?.() === false) {
+    if (disposed || !terminal) {
       return
     }
     const viewRef = args.getViewRef?.()
