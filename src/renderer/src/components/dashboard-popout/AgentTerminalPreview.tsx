@@ -24,6 +24,7 @@ import { cn } from '@/lib/utils'
 import { useAppStore } from '@/store'
 import { installPreviewTerminalKeyHandler } from './preview-terminal-key-handler'
 import { createPreviewGridClaim } from './preview-grid-claim'
+import { measurePreviewViewportGutter } from './preview-terminal-viewport-gutter'
 import { installPreviewTerminalAppMenuClipboard } from './preview-terminal-app-menu-clipboard'
 import type {
   TerminalPreviewDataPayload,
@@ -175,9 +176,15 @@ export function AgentTerminalPreview({
       // narrow one. Fitting both axes keeps glyph size proportional to the card,
       // and the readability floor lets a very tall frame clip and anchor instead
       // of shrinking into pixel soup.
+      // Why the explicit width: this container is a shrink-to-fit flex item, so
+      // .xterm collapses onto the screen and xterm's viewport draws its
+      // scrollbar OVER the last cells. A pane never shows this because its
+      // .xterm is full-width and the gutter lands past the screen's right edge.
+      const frameWidth = screen.offsetWidth + measurePreviewViewportGutter(container)
+      container.style.width = `${frameWidth}px`
       const scale = clamp(
         Math.min(
-          box.clientWidth / Math.max(1, screen.offsetWidth),
+          box.clientWidth / Math.max(1, frameWidth),
           box.clientHeight / Math.max(1, screen.offsetHeight)
         ),
         MIN_PREVIEW_SCALE,

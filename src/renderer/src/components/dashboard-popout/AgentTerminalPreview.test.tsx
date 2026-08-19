@@ -897,6 +897,32 @@ describe('AgentTerminalPreview', () => {
     expect(fit).toHaveBeenCalledTimes(1)
   })
 
+  it('widens the frame past the screen so the scrollbar never covers a column', async () => {
+    vi.useFakeTimers()
+    const view = render(<AgentTerminalPreview ptyId="pty-1" />)
+    await vi.waitFor(() => expect(terminalHarness.instances).toHaveLength(1))
+
+    const host = view.container.querySelector<HTMLElement>('.origin-bottom-left')!
+    const box = host.parentElement!
+    Object.defineProperty(box, 'clientWidth', { configurable: true, value: 900 })
+    Object.defineProperty(box, 'clientHeight', { configurable: true, value: 480 })
+    const screen = document.createElement('div')
+    screen.className = 'xterm-screen'
+    Object.defineProperty(screen, 'offsetWidth', { configurable: true, value: 800 })
+    Object.defineProperty(screen, 'offsetHeight', { configurable: true, value: 384 })
+    const viewport = document.createElement('div')
+    viewport.className = 'xterm-viewport'
+    Object.defineProperty(viewport, 'offsetWidth', { configurable: true, value: 800 })
+    Object.defineProperty(viewport, 'clientWidth', { configurable: true, value: 780 })
+    host.append(viewport, screen)
+
+    await vi.advanceTimersByTimeAsync(200)
+    // Shrink-to-fit would collapse .xterm onto the screen and put the 20px
+    // scrollbar on top of the last cells.
+    expect(host.style.width).toBe('820px')
+    vi.useRealTimers()
+  })
+
   it('claims a card-sized grid for a passive lane without any interaction', async () => {
     vi.useFakeTimers()
     const view = render(<AgentTerminalPreview ptyId="pty-1" passive />)

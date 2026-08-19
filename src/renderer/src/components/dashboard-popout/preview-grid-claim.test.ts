@@ -200,4 +200,34 @@ describe('createPreviewGridClaim', () => {
     expect(fit).toHaveBeenLastCalledWith('pty-1', 90, 30, undefined, 'lease-2')
     claim.dispose()
   })
+  it('reserves the viewport scrollbar gutter so claimed columns stay visible', async () => {
+    vi.useFakeTimers()
+    const fit = vi.fn(async (_ptyId: string, cols: number, rows: number) => ({ cols, rows }))
+    Object.assign(window, { api: { terminalPreview: { fit } } })
+    const box = document.createElement('div')
+    const container = document.createElement('div')
+    const screen = document.createElement('div')
+    screen.className = 'xterm-screen'
+    const viewport = document.createElement('div')
+    viewport.className = 'xterm-viewport'
+    box.appendChild(container)
+    container.append(viewport, screen)
+    dimension(box, 'clientWidth', 900)
+    dimension(box, 'clientHeight', 480)
+    dimension(screen, 'offsetWidth', 800)
+    dimension(screen, 'offsetHeight', 384)
+    // A 20px scrollbar gutter: 900px holds 88 columns, not 90.
+    dimension(viewport, 'offsetWidth', 800)
+    dimension(viewport, 'clientWidth', 780)
+    const claim = createPreviewGridClaim({
+      ptyId: 'pty-1',
+      container,
+      getTerminal: () => ({ cols: 80, rows: 24 }) as never
+    })
+
+    claim.schedule()
+    await vi.advanceTimersByTimeAsync(200)
+    expect(fit).toHaveBeenCalledWith('pty-1', 88, 30)
+    claim.dispose()
+  })
 })

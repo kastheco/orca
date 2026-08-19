@@ -1,6 +1,7 @@
 import type { Terminal } from '@xterm/xterm'
 import type { TerminalPreviewViewReference } from '../../../../shared/terminal-preview'
 import { measurePreviewTerminalCellSize } from './preview-terminal-cell-size'
+import { measurePreviewViewportGutter } from './preview-terminal-viewport-gutter'
 
 const FIT_REQUEST_DEBOUNCE_MS = 200
 // Mirror the runtime's clampTerminalViewport so a request always matches what lands.
@@ -65,7 +66,10 @@ export function createPreviewGridClaim(args: {
       return Promise.resolve()
     }
     const minCols = clampGridAxis(args.minCols ?? FIT_MIN_COLS, FIT_MIN_COLS, FIT_MAX_COLS)
-    const cols = clampGridAxis(Math.floor(box.clientWidth / cell.width), minCols, FIT_MAX_COLS)
+    // The scrollbar gutter sits over the screen's right edge, so columns claimed
+    // across it are rendered and never seen.
+    const usableWidth = box.clientWidth - measurePreviewViewportGutter(args.container)
+    const cols = clampGridAxis(Math.floor(usableWidth / cell.width), minCols, FIT_MAX_COLS)
     const rows = clampGridAxis(
       Math.floor(box.clientHeight / cell.height),
       FIT_MIN_ROWS,
