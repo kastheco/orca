@@ -923,6 +923,52 @@ describe('AgentTerminalPreview', () => {
     vi.useRealTimers()
   })
 
+  it('re-claims the grid when a zoom step changes the device pixel ratio', async () => {
+    vi.useFakeTimers()
+    const listeners = new Set<() => void>()
+    const originalMatchMedia = window.matchMedia
+    const matchMedia = vi.fn(() => ({
+      addEventListener: (_event: string, handler: () => void) => listeners.add(handler),
+      removeEventListener: (_event: string, handler: () => void) => listeners.delete(handler)
+    }))
+    Object.defineProperty(window, 'matchMedia', { configurable: true, value: matchMedia })
+    const fit = vi.fn(async (_ptyId: string, cols: number, rows: number) => ({ cols, rows }))
+    Object.assign(window.api.terminalPreview, { fit })
+
+    const view = render(<AgentTerminalPreview ptyId="pty-1" />)
+    await vi.waitFor(() => expect(terminalHarness.instances).toHaveLength(1))
+    const host = view.container.querySelector<HTMLElement>('.origin-bottom-left')!
+    const box = host.parentElement!
+    Object.defineProperty(box, 'clientWidth', { configurable: true, value: 900 })
+    Object.defineProperty(box, 'clientHeight', { configurable: true, value: 480 })
+    const screen = document.createElement('div')
+    screen.className = 'xterm-screen'
+    Object.defineProperty(screen, 'offsetWidth', { configurable: true, writable: true, value: 800 })
+    Object.defineProperty(screen, 'offsetHeight', { configurable: true, value: 384 })
+    host.append(screen)
+
+    await vi.advanceTimersByTimeAsync(200)
+    expect(fit).toHaveBeenLastCalledWith('pty-1', 90, 30)
+
+    // Zoom in: the cells grow, the card does not, so nothing else would fire.
+    Object.defineProperty(screen, 'offsetWidth', { configurable: true, value: 880 })
+    for (const listener of Array.from(listeners)) {
+      listener()
+    }
+    await vi.advanceTimersByTimeAsync(200)
+    expect(fit).toHaveBeenLastCalledWith('pty-1', 81, 30)
+    view.unmount()
+    if (originalMatchMedia) {
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        value: originalMatchMedia
+      })
+    } else {
+      Reflect.deleteProperty(window, 'matchMedia')
+    }
+    vi.useRealTimers()
+  })
+
   it('shrinks past the readability floor rather than clip a column', async () => {
     vi.useFakeTimers()
     const view = render(<AgentTerminalPreview ptyId="pty-1" />)

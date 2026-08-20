@@ -24,6 +24,7 @@ import { cn } from '@/lib/utils'
 import { useAppStore } from '@/store'
 import { installPreviewTerminalKeyHandler } from './preview-terminal-key-handler'
 import { createPreviewGridClaim } from './preview-grid-claim'
+import { watchDevicePixelRatio } from './preview-device-pixel-ratio-watch'
 import { measurePreviewFrameWidth } from './preview-terminal-frame-width'
 import { installPreviewTerminalAppMenuClipboard } from './preview-terminal-app-menu-clipboard'
 import type {
@@ -264,6 +265,11 @@ export function AgentTerminalPreview({
       boxResizeObserver?.observe(container.parentElement)
     }
     boxResizeObserver?.observe(container)
+    // A zoom step resizes the cells, not the card, so no observer above fires.
+    const stopZoomWatch = watchDevicePixelRatio(() => {
+      scheduleFit()
+      gridClaim.schedule()
+    })
 
     let replayDepth = 0
     const writeReplayed = (chunk: string, onDone?: () => void, live = false): void => {
@@ -580,6 +586,7 @@ export function AgentTerminalPreview({
       container.removeEventListener('focusin', reclaimGrid)
       container.removeEventListener('pointerdown', reclaimGrid)
       boxResizeObserver?.disconnect()
+      stopZoomWatch()
       disposeAppMenuClipboard()
       offData?.()
       userInputDisposable?.dispose()
