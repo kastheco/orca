@@ -230,4 +230,34 @@ describe('createPreviewGridClaim', () => {
     expect(fit).toHaveBeenCalledWith('pty-1', 88, 30)
     claim.dispose()
   })
+  it('claims against the width a column actually renders at', async () => {
+    vi.useFakeTimers()
+    const fit = vi.fn(async (_ptyId: string, cols: number, rows: number) => ({ cols, rows }))
+    Object.assign(window, { api: { terminalPreview: { fit } } })
+    const box = document.createElement('div')
+    const container = document.createElement('div')
+    const screen = document.createElement('div')
+    screen.className = 'xterm-screen'
+    const rows = document.createElement('div')
+    rows.className = 'xterm-rows'
+    box.appendChild(container)
+    container.appendChild(screen)
+    screen.appendChild(rows)
+    dimension(box, 'clientWidth', 900)
+    dimension(box, 'clientHeight', 480)
+    dimension(screen, 'offsetWidth', 800)
+    dimension(screen, 'offsetHeight', 384)
+    // 80 columns rendering 840px wide: 10.5px each, so 900px holds 85, not 90.
+    dimension(rows, 'scrollWidth', 840)
+    const claim = createPreviewGridClaim({
+      ptyId: 'pty-1',
+      container,
+      getTerminal: () => ({ cols: 80, rows: 24 }) as never
+    })
+
+    claim.schedule()
+    await vi.advanceTimersByTimeAsync(200)
+    expect(fit).toHaveBeenCalledWith('pty-1', 85, 30)
+    claim.dispose()
+  })
 })

@@ -24,7 +24,7 @@ import { cn } from '@/lib/utils'
 import { useAppStore } from '@/store'
 import { installPreviewTerminalKeyHandler } from './preview-terminal-key-handler'
 import { createPreviewGridClaim } from './preview-grid-claim'
-import { measurePreviewViewportGutter } from './preview-terminal-viewport-gutter'
+import { measurePreviewFrameWidth } from './preview-terminal-frame-width'
 import { installPreviewTerminalAppMenuClipboard } from './preview-terminal-app-menu-clipboard'
 import type {
   TerminalPreviewDataPayload,
@@ -180,14 +180,19 @@ export function AgentTerminalPreview({
       // .xterm collapses onto the screen and xterm's viewport draws its
       // scrollbar OVER the last cells. A pane never shows this because its
       // .xterm is full-width and the gutter lands past the screen's right edge.
-      const frameWidth = screen.offsetWidth + measurePreviewViewportGutter(container)
+      // The screen is sized from xterm's reported cell; the rows can render a
+      // hair wider per column and spill past it, which is what the card clips.
+      const frameWidth = measurePreviewFrameWidth(container, screen)
       container.style.width = `${frameWidth}px`
-      const scale = clamp(
-        Math.min(
-          box.clientWidth / Math.max(1, frameWidth),
-          box.clientHeight / Math.max(1, screen.offsetHeight)
-        ),
-        MIN_PREVIEW_SCALE,
+      // The readability floor is a HEIGHT concession: a very tall frame clips
+      // and anchors instead of shrinking into pixel soup. Width gets no floor —
+      // there is no anchor that saves a clipped column, it just disappears off
+      // the card's right edge mid-glyph.
+      const widthScale = box.clientWidth / Math.max(1, frameWidth)
+      const heightScale = box.clientHeight / Math.max(1, screen.offsetHeight)
+      const scale = Math.min(
+        widthScale,
+        clamp(heightScale, MIN_PREVIEW_SCALE, MAX_PREVIEW_SCALE),
         MAX_PREVIEW_SCALE
       )
       container.style.transform = scale === 1 ? '' : `scale(${scale})`

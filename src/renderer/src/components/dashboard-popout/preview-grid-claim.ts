@@ -1,6 +1,7 @@
 import type { Terminal } from '@xterm/xterm'
 import type { TerminalPreviewViewReference } from '../../../../shared/terminal-preview'
 import { measurePreviewTerminalCellSize } from './preview-terminal-cell-size'
+import { measurePreviewRenderedColumnWidth } from './preview-terminal-frame-width'
 import { measurePreviewViewportGutter } from './preview-terminal-viewport-gutter'
 
 const FIT_REQUEST_DEBOUNCE_MS = 200
@@ -69,7 +70,14 @@ export function createPreviewGridClaim(args: {
     // The scrollbar gutter sits over the screen's right edge, so columns claimed
     // across it are rendered and never seen.
     const usableWidth = box.clientWidth - measurePreviewViewportGutter(args.container)
-    const cols = clampGridAxis(Math.floor(usableWidth / cell.width), minCols, FIT_MAX_COLS)
+    // Claim against whatever a column actually renders at. Trusting xterm's
+    // reported cell alone over-claims when the real glyph advance rounds wider,
+    // and the extra columns land outside the card.
+    const columnWidth = Math.max(
+      cell.width,
+      measurePreviewRenderedColumnWidth(args.container, terminal.cols) ?? 0
+    )
+    const cols = clampGridAxis(Math.floor(usableWidth / columnWidth), minCols, FIT_MAX_COLS)
     const rows = clampGridAxis(
       Math.floor(box.clientHeight / cell.height),
       FIT_MIN_ROWS,

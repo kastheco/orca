@@ -923,6 +923,54 @@ describe('AgentTerminalPreview', () => {
     vi.useRealTimers()
   })
 
+  it('shrinks past the readability floor rather than clip a column', async () => {
+    vi.useFakeTimers()
+    const view = render(<AgentTerminalPreview ptyId="pty-1" />)
+    await vi.waitFor(() => expect(terminalHarness.instances).toHaveLength(1))
+
+    const host = view.container.querySelector<HTMLElement>('.origin-bottom-left')!
+    const box = host.parentElement!
+    Object.defineProperty(box, 'clientWidth', { configurable: true, value: 900 })
+    Object.defineProperty(box, 'clientHeight', { configurable: true, value: 480 })
+    const screen = document.createElement('div')
+    screen.className = 'xterm-screen'
+    // A pane grid the card can only hold at 0.45 — the floor would have kept
+    // 0.6 and dropped everything past the card's right edge.
+    Object.defineProperty(screen, 'offsetWidth', { configurable: true, value: 2000 })
+    Object.defineProperty(screen, 'offsetHeight', { configurable: true, value: 384 })
+    host.append(screen)
+
+    await vi.advanceTimersByTimeAsync(200)
+    expect(host.style.transform).toBe('scale(0.45)')
+    vi.useRealTimers()
+  })
+
+  it('contains rows that render wider than the screen', async () => {
+    vi.useFakeTimers()
+    const view = render(<AgentTerminalPreview ptyId="pty-1" />)
+    await vi.waitFor(() => expect(terminalHarness.instances).toHaveLength(1))
+
+    const host = view.container.querySelector<HTMLElement>('.origin-bottom-left')!
+    const box = host.parentElement!
+    Object.defineProperty(box, 'clientWidth', { configurable: true, value: 900 })
+    Object.defineProperty(box, 'clientHeight', { configurable: true, value: 480 })
+    const screen = document.createElement('div')
+    screen.className = 'xterm-screen'
+    Object.defineProperty(screen, 'offsetWidth', { configurable: true, value: 800 })
+    Object.defineProperty(screen, 'offsetHeight', { configurable: true, value: 384 })
+    const rows = document.createElement('div')
+    rows.className = 'xterm-rows'
+    // A wider real glyph advance: the rows spill past the screen, and that
+    // spill is the part the card was clipping.
+    Object.defineProperty(rows, 'scrollWidth', { configurable: true, value: 830 })
+    screen.append(rows)
+    host.append(screen)
+
+    await vi.advanceTimersByTimeAsync(200)
+    expect(host.style.width).toBe('830px')
+    vi.useRealTimers()
+  })
+
   it('claims a card-sized grid for a passive lane without any interaction', async () => {
     vi.useFakeTimers()
     const view = render(<AgentTerminalPreview ptyId="pty-1" passive />)
