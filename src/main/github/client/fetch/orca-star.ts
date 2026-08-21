@@ -1,5 +1,7 @@
 import { execFileAsync, acquire, release } from '../../gh-utils'
-export const ORCA_REPO = 'stablyai/orca'
+import { ORCA_RELEASE_REPOSITORY } from '../../../../shared/orca-distribution'
+
+export const ORCA_REPO = ORCA_RELEASE_REPOSITORY
 
 /**
  * Check if the authenticated user has starred the Orca repo.

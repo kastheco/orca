@@ -68,12 +68,13 @@ import {
   githubProjectIdentityKey
 } from '../../../../shared/github/project-identity'
 import { buildProjectWorkItem } from './project-work-item'
+import { ORCA_REPOSITORY_URL } from '../../../../shared/orca-distribution'
 
 type Props = {
   selectedRepoIds: ReadonlySet<string>
 }
 
-const ORCA_FEATURE_REQUEST_URL = 'https://github.com/stablyai/orca/issues/new'
+const ORCA_FEATURE_REQUEST_URL = `${ORCA_REPOSITORY_URL}/issues/new`
 
 function listProjectViewsForRuntime(
   settings: Parameters<typeof getActiveRuntimeTarget>[0],

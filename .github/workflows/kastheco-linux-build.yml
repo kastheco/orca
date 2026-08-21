@@ -1,0 +1,64 @@
+name: Kastheco Linux Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Fork build version
+        required: true
+        default: 1.4.186-kas.2
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kastheco-linux-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.repository == 'kastheco/orca'
+    runs-on: ubuntu-latest
+    container: ubuntu:20.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Install Linux build dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            build-essential ca-certificates git python3 \
+            libasound2 libatk-bridge2.0-0 libdrm2 libgbm1 libgtk-3-0 \
+            libnspr4 libnss3 libxcomposite1 libxdamage1 libxkbcommon0 \
+            libxrandr2 libxss1 libxtst6
+
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/install-node-dependencies
+        with:
+          native-runtime: node
+
+      - name: Build AppImage and deb
+        env:
+          ORCA_LOCAL_BUILD_VERSION: ${{ inputs.version }}
+        run: pnpm run build:linux
+
+      - name: Record checksums
+        run: sha256sum dist/orca-linux.AppImage dist/orca-ide_*.deb | tee dist/SHA256SUMS
+
+      - name: Upload staged artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: orca-linux-${{ inputs.version }}
+          path: |
+            dist/orca-linux.AppImage
+            dist/orca-linux.AppImage.blockmap
+            dist/orca-ide_*.deb
+            dist/latest-linux.yml
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14

@@ -2,8 +2,10 @@ import { useEffect, useState } from 'react'
 import { translate } from '@/i18n/i18n'
 import { resolveClientEnvironmentFooter } from '@/lib/client-environment-info'
 import { hasClientEnvironmentFooter } from '../../../../shared/client-environment-info'
+import { ORCA_REPOSITORY_URL } from '../../../../shared/orca-distribution'
 
 const SSH_PREFIX = 'SSH connection is not active'
+const ORCA_ISSUES_URL = `${ORCA_REPOSITORY_URL}/issues`
 // Produced by pty-connection.ts reportError() when a PTY reattach can't reach its SSH host.
 const SSH_CONNECT_FAILURE_PREFIX = 'SSH connection failed'
 // Matched with includes(): this arrives IPC-wrapped ("Error invoking remote method 'pty:…': Error: …").
@@ -199,10 +201,7 @@ export function TerminalErrorToast({
                 'auto.components.terminal.pane.TerminalErrorToast.5c8ce20be6',
                 'If this persists, please'
               )}{' '}
-              <a
-                href="https://github.com/stablyai/orca/issues"
-                style={{ color: '#fca5a5', textDecoration: 'underline' }}
-              >
+              <a href={ORCA_ISSUES_URL} style={{ color: '#fca5a5', textDecoration: 'underline' }}>
                 {translate(
                   'auto.components.terminal.pane.TerminalErrorToast.a7e2fd2699',
                   'file an issue'

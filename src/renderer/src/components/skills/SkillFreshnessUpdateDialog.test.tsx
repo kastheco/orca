@@ -380,11 +380,11 @@ describe('SkillFreshnessUpdateDialog', () => {
       state: 'success',
       names: ['orca-cli'],
       finishedAt: 2,
-      output: 'Checking skills from source: stablyai/orca\n  ✓ Updated orca-cli'
+      output: 'Checking skills from source: kastheco/orca\n  ✓ Updated orca-cli'
     })
 
     expect(container?.querySelector('pre')?.textContent).toContain(
-      'Checking skills from source: stablyai/orca'
+      'Checking skills from source: kastheco/orca'
     )
   })
 
@@ -533,7 +533,7 @@ describe('SkillFreshnessUpdateDialog', () => {
     await openViaRequest()
 
     expect(container?.textContent).toContain(
-      'npx skills add https://github.com/stablyai/orca --skill orchestration --global'
+      'npx skills add https://github.com/kastheco/orca --skill orchestration --global'
     )
   })
 
@@ -564,7 +564,7 @@ describe('SkillFreshnessUpdateDialog', () => {
 
     const row = container?.querySelector('[data-skill-row="orchestration"]')
     expect(row?.textContent).toContain(
-      'npx skills add https://github.com/stablyai/orca --skill orchestration --global'
+      'npx skills add https://github.com/kastheco/orca --skill orchestration --global'
     )
     expect(row?.textContent).not.toContain('This is a project skill, not a global one')
     // Still listed, though — ownership silences the explanation, never the location.

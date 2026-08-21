@@ -7,7 +7,7 @@
 // bundles share one cdhash and one Keychain ACL entry. Patching a key is fine; varying it is not.
 // Per-branch Dock names come from the .app directory name, which is not part of the signature.
 
-export const DEV_BUNDLE_ID = 'com.stablyai.orca.dev'
+export const DEV_BUNDLE_ID = 'co.kasthe.orca.dev'
 export const DEV_HELPER_BUNDLE_ID = `${DEV_BUNDLE_ID}.helper`
 // Why a constant display name rather than none: leaving the stock value makes every dev
 // notification and System Settings > Notifications row read "Electron", indistinguishable from any
