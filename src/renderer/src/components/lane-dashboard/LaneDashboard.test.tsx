@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 import type { DashboardSnapshot } from '../../../../shared/dashboard-snapshot'
@@ -54,7 +54,10 @@ const child = (id: string) => ({
 })
 
 describe('LaneDashboard', () => {
-  afterEach(cleanup)
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+  })
 
   beforeEach(() => {
     const first = child('first')
@@ -141,6 +144,106 @@ describe('LaneDashboard', () => {
       { worktreeId: 'first', tabIds: ['tab-0'] },
       { worktreeId: 'second', tabIds: ['tab-1'] }
     ])
+  })
+
+  it('keeps offscreen lanes from mounting live terminal previews', async () => {
+    const children = Array.from({ length: 8 }, (_, index) => child(`child-${index}`))
+    mocks.state = {
+      ...mocks.state,
+      worktreesByRepo: { repo: [parent, ...children] },
+      worktreeLineageById: Object.fromEntries(
+        children.map((item) => [
+          item.id,
+          {
+            worktreeId: item.id,
+            worktreeInstanceId: item.instanceId,
+            parentWorktreeId: parent.id,
+            parentWorktreeInstanceId: parent.instanceId,
+            origin: 'orchestration',
+            capture: { source: 'orchestration-context', confidence: 'explicit' },
+            createdAt: 1
+          }
+        ])
+      )
+    }
+    mocks.snapshot = {
+      generatedAt: 1,
+      cards: children.map((item, index) => ({
+        paneKey: `tab-${index}:leaf`,
+        ptyId: `pty-${index}`,
+        terminalView: {
+          ptyId: `pty-${index}`,
+          paneKey: `tab-${index}:leaf`,
+          worktreeId: item.id,
+          executionHostId: 'local'
+        },
+        agentType: 'codex',
+        bucket: 'working',
+        dotState: 'working',
+        task: '',
+        repoId: 'repo',
+        worktreeId: item.id,
+        tabId: `tab-${index}`,
+        leafId: 'leaf',
+        repoName: 'Repo',
+        worktreeName: item.id,
+        workspaceKind: 'worktree',
+        executionHostId: 'local',
+        startedAt: 1,
+        finishedAt: null,
+        stateChangedAt: 1,
+        unseen: false
+      }))
+    }
+    let notifyIntersection: ((entries: IntersectionObserverEntry[]) => void) | undefined
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(private readonly callback: IntersectionObserverCallback) {
+          notifyIntersection = (entries) => this.callback(entries, this)
+        }
+        observe = (target: Element): void => {
+          const key = target.getAttribute('data-lane-workspace-key') ?? ''
+          const isIntersecting = key.endsWith('child-0') || key.endsWith('child-1')
+          this.callback([{ isIntersecting, target } as IntersectionObserverEntry], this)
+        }
+        disconnect = (): void => undefined
+        unobserve = (): void => undefined
+        takeRecords = (): IntersectionObserverEntry[] => []
+        root = null
+        rootMargin = ''
+        scrollMargin = ''
+        thresholds = [0]
+      }
+    )
+
+    render(
+      <LaneDashboard parentWorkspaceKey={worktreeWorkspaceKey(parent.id)} onClose={() => {}} />
+    )
+
+    expect(await screen.findAllByTestId('lane-terminal')).toHaveLength(2)
+    expect(mocks.requestMount).toHaveBeenCalledTimes(2)
+
+    await act(async () => {
+      notifyIntersection?.([
+        {
+          isIntersecting: false,
+          target: document.querySelector('[data-lane-workspace-key="worktree:child-0"]')!
+        } as IntersectionObserverEntry,
+        {
+          isIntersecting: true,
+          target: document.querySelector('[data-lane-workspace-key="worktree:child-2"]')!
+        } as IntersectionObserverEntry
+      ])
+    })
+    expect(screen.getAllByTestId('lane-terminal').map((terminal) => terminal.textContent)).toEqual([
+      'pty-1',
+      'pty-2'
+    ])
+    expect(mocks.requestMount).toHaveBeenLastCalledWith({
+      worktreeId: 'child-2',
+      tabIds: ['tab-2']
+    })
   })
 
   it('keeps lineage errors dismissible', () => {

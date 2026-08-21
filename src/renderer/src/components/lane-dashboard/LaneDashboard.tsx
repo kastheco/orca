@@ -26,6 +26,7 @@ import { requestBackgroundTerminalWorktreeMount } from '@/components/terminal/ba
 import { activateAndRevealWorkspace } from '@/lib/worktree-activation'
 import { useAppStore } from '@/store'
 import { deriveLaneDashboardDescendants } from './lane-dashboard-model'
+import { useLanePreviewWindow } from './use-lane-preview-window'
 
 export function LaneDashboard({
   parentWorkspaceKey,
@@ -71,6 +72,7 @@ export function LaneDashboard({
       : descendants.map((child) => child.workspaceKey)
   ).filter((key) => childByKey.has(key))
   const hidden = descendants.filter((child) => !visibleKeys.includes(child.workspaceKey))
+  const { scrollerRef, activePreviewKeys } = useLanePreviewWindow(visibleKeys)
   const persist = (keys: WorkspaceKey[]): void => setOrder(parentWorkspaceKey, keys)
   const attachableCardsByLaneKey = useMemo(() => {
     const byLaneKey = new Map<WorkspaceKey, DashboardCard[]>()
@@ -99,6 +101,7 @@ export function LaneDashboard({
   // as a live leaf, and a lane the user never opened this session has no mounted
   // pane — the preview would sit on "this agent's pane has closed" forever.
   const mountKey = visibleKeys
+    .filter((key) => activePreviewKeys.has(key))
     .map((key) => {
       const card = attachableCardsByLaneKey.get(key)?.[selectedCardIndex(key)]
       return card ? `${card.worktreeId}\u0000${card.tabId}` : ''
@@ -195,6 +198,7 @@ export function LaneDashboard({
         </Tooltip>
       </header>
       <div
+        ref={scrollerRef}
         className="scrollbar-sleek flex min-h-0 flex-1 snap-x gap-3 overflow-x-auto overflow-y-hidden p-3"
         data-testid="lane-dashboard-scroller"
       >
@@ -318,7 +322,7 @@ export function LaneDashboard({
                   </TooltipContent>
                 </Tooltip>
               </div>
-              {card?.ptyId && card.terminalView ? (
+              {card?.ptyId && card.terminalView && activePreviewKeys.has(key) ? (
                 <AgentTerminalPreview
                   ptyId={card.ptyId}
                   terminalInput={card.terminalInput ?? null}
@@ -326,6 +330,10 @@ export function LaneDashboard({
                   passive
                   className="h-auto min-h-0 flex-1"
                 />
+              ) : card?.ptyId && card.terminalView ? (
+                <div className="flex flex-1 items-center justify-center p-6 text-xs text-muted-foreground">
+                  Terminal preview loads when this lane is nearby.
+                </div>
               ) : (
                 <div className="flex flex-1 items-center justify-center p-6 text-xs text-muted-foreground">
                   The child has no attachable live agent terminal.
